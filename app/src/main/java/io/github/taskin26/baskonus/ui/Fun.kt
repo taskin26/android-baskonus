@@ -22,6 +22,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -37,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.taskin26.baskonus.ConversationKey
+import io.github.taskin26.baskonus.RadioMode
 import io.github.taskin26.baskonus.Repository
 import io.github.taskin26.baskonus.Sound
 import io.github.taskin26.baskonus.Voice
@@ -99,7 +101,13 @@ fun EmojiOverlay(repository: Repository) {
             }
         ) {
             Text(current.emoji, fontSize = 110.sp)
-            Text(current.from, style = MaterialTheme.typography.titleLarge)
+            Surface(shape = CircleShape) { // Yeşil düğmenin üstünde de okunsun
+                Text(
+                    current.from,
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                )
+            }
         }
     }
 }
@@ -107,12 +115,23 @@ fun EmojiOverlay(repository: Repository) {
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun FunSheet(repository: Repository, key: ConversationKey, onClose: () -> Unit) {
+    val radioMode by repository.radioMode.collectAsStateWithLifecycle()
     val voice by repository.voice.collectAsStateWithLifecycle()
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(true)) {
         Column(
             Modifier.verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            Text("Konuşmaları nasıl duyayım?", style = MaterialTheme.typography.titleMedium)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                RadioMode.entries.forEach {
+                    FilterChip(
+                        selected = it == radioMode,
+                        onClick = { repository.setRadioMode(it) },
+                        label = { Text(it.label) }
+                    )
+                }
+            }
             Text("Sesini değiştir", style = MaterialTheme.typography.titleMedium)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Voice.entries.forEach {

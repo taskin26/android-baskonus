@@ -20,7 +20,7 @@ class AppSettings(context: Context) {
         set(value) = prefs.edit { putString("bringToFront", value.name) }
 
     var radioMode: RadioMode
-        get() = RadioMode.entries.find { it.name == prefs.getString("radioMode", null) } ?: RadioMode.POLICE
+        get() = RadioMode.entries.find { it.name == prefs.getString("radioMode", null) } ?: RadioMode.OFF
         set(value) = prefs.edit { putString("radioMode", value.name) }
 
     var turnScreenOn by flag("turnScreenOn", true)

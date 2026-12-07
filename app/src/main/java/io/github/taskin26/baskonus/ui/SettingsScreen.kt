@@ -32,6 +32,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.taskin26.baskonus.BringToFront
 import io.github.taskin26.baskonus.BuildConfig
 import io.github.taskin26.baskonus.LockScreen
@@ -44,7 +45,7 @@ fun SettingsScreen(repository: Repository, onBack: () -> Unit) {
     val context = LocalContext.current
     val settings = repository.settings
     var bringToFront by remember { mutableStateOf(settings.bringToFront) }
-    var radioMode by remember { mutableStateOf(settings.radioMode) }
+    val radioMode by repository.radioMode.collectAsStateWithLifecycle()
     var resumes by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) { // Android ayarlarından dönünce izinleri yeniden oku
         resumes++
@@ -89,10 +90,7 @@ fun SettingsScreen(repository: Repository, onBack: () -> Unit) {
             SwitchRow("Ekran kapalıysa aç", null, settings.turnScreenOn) { settings.turnScreenOn = it }
         }
 
-        ChoiceRow("Telsiz efekti", radioMode, RadioMode.entries, { it.label }) {
-            radioMode = it
-            repository.setRadioMode(it)
-        }
+        ChoiceRow("Konuşmaları nasıl duyayım?", radioMode, RadioMode.entries, { it.label }, repository::setRadioMode)
 
         Section("Konuşma ve durum")
         SwitchRow(

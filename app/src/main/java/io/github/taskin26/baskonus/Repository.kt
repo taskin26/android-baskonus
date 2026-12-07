@@ -244,8 +244,12 @@ class Repository(context: Context) {
         audio.voice = value
     }
 
+    private val _radioMode = MutableStateFlow(settings.radioMode)
+    val radioMode = _radioMode.asStateFlow()
+
     fun setRadioMode(mode: RadioMode) {
         settings.radioMode = mode
+        _radioMode.value = mode
         audio.radioMode = mode
         scope.launch { audio.playLocal(RadioEffect(mode).run { opening() + closing() }) } // Örnek duyulsun
     }

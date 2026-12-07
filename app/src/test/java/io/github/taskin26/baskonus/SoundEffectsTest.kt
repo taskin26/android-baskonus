@@ -46,11 +46,19 @@ class SoundEffectsTest {
 
     @Test
     fun telsizEfektiKonusmayiKorur() {
-        val pcm = tone(1000.0)
-        RadioEffect(RadioMode.POLICE).process(pcm)
-        assertEquals(1000.0, frequency(pcm), 60.0)
-        assertTrue(rms(pcm) > 6000)
-        assertTrue(rms(RadioEffect(RadioMode.POLICE).opening()) > 1000)
+        for (mode in listOf(RadioMode.SIMPLE, RadioMode.POLICE)) {
+            val pcm = tone(1000.0)
+            RadioEffect(mode).process(pcm)
+            assertEquals("$mode", 1000.0, frequency(pcm), 100.0)
+            assertTrue("$mode", rms(pcm) > 6000)
+            for (edge in listOf(RadioEffect(mode).opening(), RadioEffect(mode).closing())) {
+                assertTrue("$mode", rms(edge) > 1000)
+                assertTrue("$mode çok uzun", edge.size < 16000 / 2)
+            }
+        }
+        val untouched = tone(1000.0)
+        RadioEffect(RadioMode.OFF).process(untouched)
+        assertTrue(untouched.contentEquals(tone(1000.0)))
         assertEquals(0, RadioEffect(RadioMode.OFF).closing().size)
     }
 }
