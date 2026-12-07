@@ -30,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
@@ -39,6 +40,7 @@ import io.github.taskin26.baskonus.ConversationKey
 import io.github.taskin26.baskonus.Repository
 import io.github.taskin26.baskonus.Sound
 import io.github.taskin26.baskonus.Voice
+import kotlinx.coroutines.withContext
 
 private val QUICK_EMOJIS = listOf(
     "👍", "👎", "👌", "✌️", "🤞", "🤟", "🤙", "👋", "👏", "🙏", "💪", "🤝", "👊", "☝️", "👉", "❤️", "😂", "😍", "😘",
@@ -65,6 +67,10 @@ private fun EmojiButton(emoji: String, enabled: Boolean = true, onClick: () -> U
     ) { Text(emoji, fontSize = 26.sp) }
 }
 
+private object FullDuration : MotionDurationScale {
+    override val scaleFactor = 1f
+}
+
 /** Gelen ve gönderilen emoji ekranda büyüyerek yükselir. */
 @Composable
 fun EmojiOverlay(repository: Repository) {
@@ -75,7 +81,8 @@ fun EmojiOverlay(repository: Repository) {
         val age = event?.let { (System.nanoTime() - it.id) / 1_000_000 } ?: return@LaunchedEffect
         if (age > 1500) return@LaunchedEffect
         progress.snapTo(0f)
-        progress.animateTo(1f, tween(2200))
+        // Pil tasarrufu animasyonları kapatsa bile emoji görünsün
+        withContext(FullDuration) { progress.animateTo(1f, tween(2200)) }
     }
     val current = event ?: return
     if (progress.value >= 1f) return
