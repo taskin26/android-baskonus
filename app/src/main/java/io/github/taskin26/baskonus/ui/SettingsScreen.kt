@@ -1,0 +1,201 @@
+package io.github.taskin26.baskonus.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import io.github.taskin26.baskonus.BringToFront
+import io.github.taskin26.baskonus.BuildConfig
+import io.github.taskin26.baskonus.LockScreen
+import io.github.taskin26.baskonus.Repository
+
+@Composable
+fun SettingsScreen(repository: Repository, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val settings = repository.settings
+    var bringToFront by remember { mutableStateOf(settings.bringToFront) }
+    var resumes by remember { mutableIntStateOf(0) }
+    LifecycleResumeEffect(Unit) { // Android ayarlarından dönünce izinleri yeniden oku
+        resumes++
+        onPauseOrDispose { }
+    }
+    val battery = remember(resumes) { LockScreen.isBatteryUnrestricted(context) }
+    val overlay = remember(resumes) { LockScreen.canDrawOverlays(context) }
+    val xiaomi = remember(resumes) { LockScreen.hasXiaomiPermissions(context) }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        TextButton(onClick = onBack, modifier = Modifier.padding(start = 8.dp, top = 8.dp)) { Text("‹ Geri") }
+        Text(
+            "Ayarlar",
+            style = MaterialTheme.typography.headlineMedium,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+        )
+
+        Section("Gerekli izinler")
+        PermissionRow(
+            "Arka planda çalışma", "Pil kısıtlamasını kaldır ki ekran kapalıyken de duyasın.", battery
+        ) { LockScreen.requestBattery(context) }
+        PermissionRow(
+            "Diğer uygulamaların üzerinde göster", "Konuşma ekranının kendiliğinden açılması için.", overlay
+        ) { LockScreen.requestOverlay(context) }
+        if (LockScreen.isXiaomi) {
+            PermissionRow(
+                "Xiaomi: kilit ekranı",
+                "\"Kilit ekranında göster\" ve \"Arka planda çalışırken yeni pencere aç\" izinlerini ver.",
+                xiaomi
+            ) { LockScreen.requestXiaomiPermissions(context) }
+            PermissionRow(
+                "Xiaomi: otomatik başlatma", "Listede Bas Konuş'u aç.", granted = null
+            ) { LockScreen.openXiaomiAutoStart(context) }
+        }
+
+        Section("Konuşma gelince")
+        ChoiceRow("Konuşma ekranını öne getir", bringToFront) {
+            bringToFront = it
+            settings.bringToFront = it
+        }
+        if (bringToFront != BringToFront.NEVER) {
+            SwitchRow("Ekran kapalıysa aç", null, settings.turnScreenOn) { settings.turnScreenOn = it }
+        }
+
+        Section("Konuşma ve durum")
+        SwitchRow(
+            "Ses tuşlarıyla konuş", "Kapalıyken ses tuşları sesi ayarlar.", settings.volumeKeysTalk
+        ) { settings.volumeKeysTalk = it }
+        SwitchRow("Telefon sessizdeyken Meşgul ol", null, settings.busyWhenSilent) {
+            settings.busyWhenSilent = it
+            repository.applySilentMode()
+        }
+        SwitchRow("Konuşunca Müsait ol", null, settings.availableWhenTalking) { settings.availableWhenTalking = it }
+
+        Section("Başlangıç")
+        SwitchRow("Telefon açılınca otomatik çalış", null, settings.startOnBoot) { settings.startOnBoot = it }
+
+        Text(
+            "Bas Konuş ${BuildConfig.VERSION_NAME}",
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(16.dp)
+        )
+    }
+}
+
+@Composable
+private fun Section(title: String) = Text(
+    title,
+    style = MaterialTheme.typography.titleSmall,
+    color = MaterialTheme.colorScheme.primary,
+    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 4.dp)
+)
+
+/** [granted] null ise Android izin durumunu bildirmiyordur. */
+@Composable
+private fun PermissionRow(title: String, description: String, granted: Boolean?, onOpen: () -> Unit) {
+    ListItem(
+        headlineContent = { Text(title) },
+        supportingContent = { Text(description) },
+        trailingContent = {
+            if (granted == true) {
+                Text("✓ Tamam", color = MaterialTheme.colorScheme.primary)
+            } else {
+                TextButton(onClick = onOpen) { Text(if (granted == null) "Aç" else "İzin ver") }
+            }
+        }
+    )
+    HorizontalDivider()
+}
+
+@Composable
+private fun SwitchRow(title: String, description: String?, initial: Boolean, onChange: (Boolean) -> Unit) {
+    var checked by remember { mutableStateOf(initial) }
+    ListItem(
+        headlineContent = { Text(title) },
+        supportingContent = description?.let { { Text(it) } },
+        trailingContent = { Switch(checked = checked, onCheckedChange = null) },
+        modifier = Modifier.toggleable(checked, role = Role.Switch) {
+            checked = it
+            onChange(it)
+        }
+    )
+    HorizontalDivider()
+}
+
+@Composable
+private fun ChoiceRow(title: String, selected: BringToFront, onSelect: (BringToFront) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        ListItem(
+            headlineContent = { Text(title) },
+            supportingContent = { Text(selected.label) },
+            trailingContent = { Text("▾") },
+            modifier = Modifier.clickable { open = true }
+        )
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            BringToFront.entries.forEach {
+                DropdownMenuItem(text = { Text(it.label) }, onClick = { open = false; onSelect(it) })
+            }
+        }
+    }
+    HorizontalDivider()
+}
+
+/** İzinler veya kurtarma e-postası eksikse ana ekranda gösterilen, kapatılabilen öneri. */
+@Composable
+fun SetupTip(repository: Repository, hasEmail: Boolean, onSettings: () -> Unit, onProfile: () -> Unit) {
+    val context = LocalContext.current
+    var ready by remember { mutableStateOf(true) }
+    var dismissed by remember { mutableStateOf(repository.settings.setupTipDismissed) }
+    LifecycleResumeEffect(Unit) {
+        ready = LockScreen.isReady(context)
+        onPauseOrDispose { }
+    }
+    if (dismissed || ready && hasEmail) return
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+    ) {
+        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp)) {
+            Text(
+                if (!ready) "Ekran kapalıyken de duy ve cevap ver" else "Şifreni unutursan diye e-posta ekle",
+                style = MaterialTheme.typography.titleMedium
+            )
+            Text(
+                if (!ready) "Bunun için birkaç izin gerekiyor." else "Yenileme bağlantısı bu adrese gelir.",
+                style = MaterialTheme.typography.bodySmall
+            )
+            Row {
+                TextButton(onClick = if (!ready) onSettings else onProfile) { Text("Ayarla") }
+                TextButton(onClick = {
+                    repository.settings.setupTipDismissed = true
+                    dismissed = true
+                }) { Text("Gerek yok") }
+            }
+        }
+    }
+}

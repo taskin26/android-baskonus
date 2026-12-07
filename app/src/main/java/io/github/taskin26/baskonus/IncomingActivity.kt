@@ -62,6 +62,12 @@ class IncomingActivity : ComponentActivity() {
         key = ConversationKey(Kind.valueOf(kind), intent.getIntExtra("id", 0))
     }
 
+    override fun onResume() {
+        super.onResume()
+        // Servis telefon açılışında mikrofonsuz başladıysa artık mikrofonu da alabilir
+        if (repository.token.value != null) PttService.start(this)
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (!hasFocus) repository.stopTalking()
@@ -74,13 +80,13 @@ class IncomingActivity : ComponentActivity() {
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         val target = key
-        if (target == null || !isVolumeKey(keyCode)) return super.onKeyDown(keyCode, event)
+        if (target == null || !isVolumeKey(keyCode) || !repository.settings.volumeKeysTalk) return super.onKeyDown(keyCode, event)
         if (event.repeatCount == 0) repository.startTalking(target)
         return true
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
-        if (!isVolumeKey(keyCode)) return super.onKeyUp(keyCode, event)
+        if (!isVolumeKey(keyCode) || !repository.settings.volumeKeysTalk) return super.onKeyUp(keyCode, event)
         repository.stopTalking()
         return true
     }

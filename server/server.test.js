@@ -1,6 +1,7 @@
 // Boş bir Postgres gerekir: DATABASE_URL=postgres://... npm test
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const http = require('node:http');
 const net = require('node:net');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
@@ -12,15 +13,27 @@ const INVITE = 'test-davet';
 const ADMIN = `0${5900000000 + Math.floor(Math.random() * 9e7)}`;
 const FRAME = Buffer.alloc(164, 7);
 let proc;
+const mails = [];
+let mailFails = false;
+const mailServer = http.createServer(async (req, res) => {
+  let body = '';
+  for await (const chunk of req) body += chunk;
+  if (!mailFails) mails.push(JSON.parse(body));
+  res.end(mailFails ? 'hata' : 'ok');
+});
 let nextPhone = 5000000000 + Math.floor(Math.random() * 9e8);
 
 test.before(async () => {
+  await new Promise((r) => { mailServer.listen(18098, r); });
   proc = spawn(process.execPath, [`${__dirname}/index.js`], {
-    env: { ...process.env, PORT, INVITE_CODE: INVITE, ADMIN_PHONE: ADMIN, ADMIN_RESET_CODE: 'yonetici-kodu-1', APK_BASE_URL: 'http://127.0.0.1:9/yok' }, stdio: ['ignore', 'pipe', 'inherit']
+    env: { ...process.env, PORT, MAIL_URL: 'http://127.0.0.1:18098', MAIL_SECRET: 'gizli', PUBLIC_URL: 'https://ornek', INVITE_CODE: INVITE, ADMIN_PHONE: ADMIN, ADMIN_RESET_CODE: 'yonetici-kodu-1', APK_BASE_URL: 'http://127.0.0.1:9/yok' }, stdio: ['ignore', 'pipe', 'inherit']
   });
   await once(proc.stdout, 'data');
 });
-test.after(() => proc.kill());
+test.after(() => {
+  proc.kill();
+  mailServer.close();
+});
 
 async function post(method, body = {}, token = '') {
   const res = await fetch(`http://127.0.0.1:${PORT}/api/${method}`, {
@@ -186,6 +199,28 @@ test('şifre yenileme', async () => {
 
   assert.equal((await post('reset_password', { code: 'yonetici-kodu-1', password })).status, 200);
   assert.equal((await post('login', { phone: ADMIN, password })).status, 200);
+});
+
+test('e-postayla şifre yenileme', async () => {
+  const a = await user('Ayşe');
+  assert.equal((await post('set_email', { email: 'bozuk' }, a.token)).status, 400);
+  await a.api('set_email', { email: ' Ayse@Ornek.com ' });
+  assert.equal((await a.api('state')).me.email, 'ayse@ornek.com');
+  await until(() => mails.length === 1);
+  assert.equal((await post('forgot_password', { phone: a.phone })).status, 200);
+  await until(() => mails.length === 2);
+  assert.deepEqual([mails[1].to, mails[1].secret], ['ayse@ornek.com', 'gizli']);
+  const code = /https:\/\/ornek\/sifre\/(\S+)/.exec(mails[1].text)[1];
+  const reset = await until(async () => {
+    const r = await post('reset_password', { code, password: 'yenisifre2' });
+    return r.status === 200 && r;
+  });
+  a.token = reset.body.token;
+
+  mailFails = true; // e-posta gitmezse yönetici görsün
+  await post('forgot_password', { phone: a.phone });
+  const admin = (await post('login', { phone: ADMIN, password: 'yenisifre1' })).body.token;
+  await until(async () => (await post('state', {}, admin)).body.resetRequests.some((r) => r.id === a.id));
 });
 
 test('birebir canlı konuşma ve izinler', async () => {

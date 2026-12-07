@@ -7,13 +7,17 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -39,6 +43,18 @@ class PttService : Service() {
         private const val NOTIFICATION_ID = 1
         private const val ACTION_STOP = "stop"
 
+        private const val EXTRA_BACKGROUND = "background"
+
+        /** Mikrofon açılamaz; konuşma ekranı görününce [start] ile tamamlanır. */
+        fun startInBackground(context: Context) = ContextCompat.startForegroundService(
+            context, Intent(context, PttService::class.java).putExtra(EXTRA_BACKGROUND, true)
+        )
+
+        /** Uygulamayı kapatır ve çevrimdışı olur. */
+        fun stop(context: Context) {
+            context.startService(Intent(context, PttService::class.java).setAction(ACTION_STOP))
+        }
+
         /** Yalnızca uygulama ekrandayken çağrılmalı. */
         fun start(context: Context) =
             ContextCompat.startForegroundService(context, Intent(context, PttService::class.java))
@@ -58,6 +74,10 @@ class PttService : Service() {
         }
     }
 
+    private val ringerReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = repository.applySilentMode()
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     @Suppress("DEPRECATION")
@@ -75,11 +95,18 @@ class PttService : Service() {
         getSystemService(ConnectivityManager::class.java)
             .registerDefaultNetworkCallback(networkCallback, Handler(Looper.getMainLooper()))
 
+        ContextCompat.registerReceiver(
+            this, ringerReceiver, IntentFilter(AudioManager.RINGER_MODE_CHANGED_ACTION),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        scope.launch { // Sessiz moda bağlantı yokken geçildiyse bağlanınca uygulanır
+            repository.snapshot.collect { if (it != null) repository.applySilentMode() }
+        }
         scope.launch {
             repository.token.collect { if (it == null) stopSelf() }
         }
         scope.launch {
-            repository.talk.collect { if (it is TalkState.Hearing) LockScreen.openIfLocked(this@PttService, it.key) }
+            repository.talk.collect { if (it is TalkState.Hearing) LockScreen.bringToFront(this@PttService, it.key) }
         }
         scope.launch {
             combine(repository.connected, repository.talk) { c, t -> statusText(c, t) }.distinctUntilChanged().collect {
@@ -94,9 +121,14 @@ class PttService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+        val inBackground = intent?.getBooleanExtra(EXTRA_BACKGROUND, false) == true
+        var types = if (inBackground && Build.VERSION.SDK_INT >= 34) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+        } else {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+        }
         // Mikrofon izni yoksa Android mikrofon türünü reddeder; yine de dinlenebilsin
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+        if (!inBackground && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
         }
         try {
@@ -142,6 +174,7 @@ class PttService : Service() {
 
     override fun onDestroy() {
         scope.cancel()
+        unregisterReceiver(ringerReceiver)
         getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(networkCallback)
         repository.goOffline()
         wakeLock?.release()

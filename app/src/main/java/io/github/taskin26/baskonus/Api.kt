@@ -16,7 +16,7 @@ enum class Relation { ACCEPTED, INCOMING, OUTGOING }
 enum class Kind { USER, GROUP }
 
 data class ConversationKey(val kind: Kind, val id: Int)
-data class Me(val id: Int, val name: String, val phone: String, val busy: Boolean)
+data class Me(val id: Int, val name: String, val phone: String, val busy: Boolean, val email: String?)
 data class Person(val id: Int, val name: String, val presence: Presence)
 data class Contact(val person: Person, val phone: String, val relation: Relation)
 data class Group(val id: Int, val name: String, val members: List<Person>)
@@ -96,7 +96,13 @@ private fun JSONObject.toPerson() = Person(
 
 fun parseSnapshot(json: JSONObject) = Snapshot(
     me = json.getJSONObject("me").let {
-        Me(it.getInt("id"), it.getString("name"), it.getString("phone"), it.getString("status") == "busy")
+        Me(
+            id = it.getInt("id"),
+            name = it.getString("name"),
+            phone = it.getString("phone"),
+            busy = it.getString("status") == "busy",
+            email = if (it.isNull("email")) null else it.getString("email")
+        )
     },
     contacts = json.getJSONArray("contacts").map {
         Contact(

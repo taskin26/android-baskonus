@@ -29,12 +29,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.taskin26.baskonus.Me
+import io.github.taskin26.baskonus.PttService
 import io.github.taskin26.baskonus.Repository
 import kotlinx.coroutines.launch
 
@@ -62,6 +64,7 @@ fun LoginScreen(repository: Repository) {
     var registering by rememberSaveable { mutableStateOf(true) }
     var phone by rememberSaveable { mutableStateOf("") }
     var name by rememberSaveable { mutableStateOf("") }
+    var email by rememberSaveable { mutableStateOf("") }
     var forgot by remember { mutableStateOf(false) }
     var typedInvite by rememberSaveable { mutableStateOf("") }
     val pendingInvite by repository.pendingInvite.collectAsStateWithLifecycle()
@@ -88,6 +91,7 @@ fun LoginScreen(repository: Repository) {
             if (registering) "Şifre (en az 8 karakter)" else "Şifre",
             password, { password = it }, KeyboardType.Password
         )
+        if (registering) Field("E-posta (şifreni unutursan)", email, { email = it }, KeyboardType.Email)
         if (registering) {
             if (pendingInvite != null) {
                 Text("✓ Davetin alındı, kod yazman gerekmez", color = MaterialTheme.colorScheme.primary)
@@ -106,6 +110,7 @@ fun LoginScreen(repository: Repository) {
                     error = if (registering) {
                         repository.signIn(
                             "register", "phone" to phone, "name" to name, "password" to password,
+                            "email" to email,
                             "invite" to (pendingInvite ?: typedInvite)
                         )
                     } else {
@@ -159,8 +164,8 @@ private fun ForgotPasswordDialog(repository: Repository, initialPhone: String, o
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (sent) {
                     Text(
-                        "Numaran kayıtlıysa uygulama yöneticisi sana SMS veya WhatsApp ile bir bağlantı gönderecek. " +
-                            "Bağlantıyı açıp yeni şifreni belirle."
+                        "Yenileme bağlantısı birkaç dakika içinde kurtarma e-postana gelir, Spam klasörüne de bak. " +
+                            "E-posta eklemediysen uygulama yöneticisi sana SMS veya WhatsApp'tan gönderecek."
                     )
                 } else {
                     Text("Kayıtlı telefon numaranı yaz.")
@@ -242,6 +247,9 @@ fun LoadingScreen() {
 @Composable
 fun ProfileScreen(repository: Repository, me: Me, onBack: () -> Unit) {
     var name by rememberSaveable { mutableStateOf(me.name) }
+    var email by rememberSaveable { mutableStateOf(me.email.orEmpty()) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var deleting by remember { mutableStateOf(false) }
 
     Column(
@@ -259,6 +267,19 @@ fun ProfileScreen(repository: Repository, me: Me, onBack: () -> Unit) {
             enabled = name.trim() != me.name,
             onClick = { repository.action("update_profile", "name" to name) }
         ) { Text("Adı kaydet") }
+        Field("Kurtarma e-postası", email, { email = it }, KeyboardType.Email)
+        Text("Şifreni unutursan yenileme bağlantısı bu adrese gelir.", style = MaterialTheme.typography.bodySmall)
+        Button(
+            enabled = email.trim() != me.email.orEmpty(),
+            onClick = {
+                scope.launch {
+                    repository.show(
+                        repository.perform("set_email", "email" to email)
+                            ?: if (email.isBlank()) "E-posta kaldırıldı" else "E-posta kaydedildi"
+                    )
+                }
+            }
+        ) { Text("E-postayı kaydet") }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Meşgulüm", style = MaterialTheme.typography.titleMedium)
@@ -269,11 +290,13 @@ fun ProfileScreen(repository: Repository, me: Me, onBack: () -> Unit) {
             }
             Switch(
                 checked = me.busy,
-                onCheckedChange = { repository.action("update_profile", "status" to if (it) "busy" else "available") }
+                onCheckedChange = repository::setBusy
             )
         }
-        LockScreenSettings(repository)
         Spacer(Modifier.height(8.dp))
+        OutlinedButton(onClick = { PttService.stop(context) }, modifier = Modifier.fillMaxWidth()) {
+            Text("Uygulamayı kapat")
+        }
         OutlinedButton(onClick = repository::logout, modifier = Modifier.fillMaxWidth()) { Text("Çıkış yap") }
         TextButton(onClick = { deleting = true }, modifier = Modifier.fillMaxWidth()) {
             Text("Hesabımı sil", color = MaterialTheme.colorScheme.error)

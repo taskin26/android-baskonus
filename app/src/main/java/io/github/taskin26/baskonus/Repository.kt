@@ -81,15 +81,10 @@ class Repository(context: Context) {
     private val _pendingReset = MutableStateFlow<String?>(null)
     val pendingReset = _pendingReset.asStateFlow()
 
-    /** Ekran kilitliyken gelen konuşma ekranı açsın mı? */
-    var openWhenLocked: Boolean
-        get() = prefs.getBoolean("openWhenLocked", true)
-        set(value) = prefs.edit { putBoolean("openWhenLocked", value) }
+    val settings = AppSettings(context)
 
-    /** Ana ekrandaki kilit ekranı önerisi kapatıldı mı? */
-    var lockTipDismissed: Boolean
-        get() = prefs.getBoolean("lockTipDismissed", false)
-        set(value) = prefs.edit { putBoolean("lockTipDismissed", value) }
+    /** Uygulamanın ana ekranı şu an görünüyor mu? */
+    var mainVisible = false
 
     // Ses iş parçacıkları okur
     @Volatile private var talking = false
@@ -194,6 +189,7 @@ class Repository(context: Context) {
         if (!connected.value) return show("Henüz bağlı değil")
         if (talk.value !is TalkState.Idle) return
         stopClip()
+        if (settings.availableWhenTalking && snapshot.value?.me?.busy == true) setBusy(false)
         _talk.value = TalkState.Requesting(key)
         pendingStarts++
         socket.send("talk_start", "kind" to key.kind.name.lowercase(java.util.Locale.ROOT), "id" to key.id)
@@ -226,6 +222,31 @@ class Repository(context: Context) {
     private fun endCapture() {
         talking = false
         audio.stopCapture()
+    }
+
+    // --- Durum ---
+
+    /** Kullanıcının seçimi; sessiz modun açtığı Meşgul durumunun yerine geçer. */
+    fun setBusy(busy: Boolean) {
+        settings.busyBySilentMode = false
+        action("update_profile", "status" to if (busy) "busy" else "available")
+    }
+
+    private var silentApplied: Boolean? = null
+
+    /** Telefon sessize alınınca Meşgul yapar, sessizden çıkınca geri alır. */
+    fun applySilentMode() {
+        val me = snapshot.value?.me ?: return
+        val silent = settings.busyWhenSilent && audioManager.ringerMode == AudioManager.RINGER_MODE_SILENT
+        // Yalnızca değişince uygula ki kullanıcı sessizdeyken elle Müsait olabilsin
+        if (silent == silentApplied) return
+        silentApplied = silent
+        if (silent && !me.busy) {
+            settings.busyBySilentMode = true
+            action("update_profile", "status" to "busy")
+        } else if (!silent && settings.busyBySilentMode) {
+            setBusy(false)
+        }
     }
 
     // --- Ses düzeyi: önce telefonun medya sesi, o bitince ek güçlendirme ---

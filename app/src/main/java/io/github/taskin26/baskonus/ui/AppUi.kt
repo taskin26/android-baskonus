@@ -94,7 +94,7 @@ fun AppUi(
     val notice by repository.notice.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
 
-    // "home", "profile", "USER:12" veya "GROUP:3"
+    // "home", "profile", "settings", "USER:12" veya "GROUP:3"
     var screen by rememberSaveable { mutableStateOf("home") }
     var tab by rememberSaveable { mutableStateOf(0) }
     val conversation = screen.substringAfter(':', "").toIntOrNull()
@@ -144,6 +144,7 @@ fun AppUi(
                     token == null && pendingReset != null -> ResetPasswordScreen(repository, pendingReset!!)
                     token == null -> LoginScreen(repository)
                     data == null -> LoadingScreen()
+                    screen == "settings" -> SettingsScreen(repository) { screen = "home" }
                     screen == "profile" -> ProfileScreen(repository, data.me) { screen = "home" }
                     conversation != null ->
                         TalkScreen(repository, data, conversation, onTalk) { screen = "home" }
@@ -153,7 +154,8 @@ fun AppUi(
                         tab = tab,
                         onTab = { tab = it },
                         onOpen = { screen = "${it.kind}:${it.id}" },
-                        onProfile = { screen = "profile" }
+                        onProfile = { screen = "profile" },
+                        onSettings = { screen = "settings" }
                     )
                 }
             }

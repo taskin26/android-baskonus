@@ -1,5 +1,6 @@
 const db = require('./db');
 const realtime = require('./realtime');
+const mail = require('./mail');
 const {
   hashPassword, checkPassword, newToken, newInviteCode, sha256, safeEqual, normalizePhone, Limiter
 } = require('./auth');
@@ -11,6 +12,8 @@ const MAX_CONTACTS = 500;
 const loginFailures = new Limiter(10, 15 * 60 * 1000);
 const inviteFailures = new Limiter(100, 60 * 60 * 1000);
 const resetRequests = new Limiter(3, 60 * 60 * 1000);
+const emailChanges = new Limiter(5, 24 * 60 * 60 * 1000);
+const allMails = new Limiter(90, 24 * 60 * 60 * 1000); // Gmail günde 100 e-postaya izin verir
 const contactAdds = new Limiter(30, 60 * 60 * 1000);
 
 class ApiError extends Error {
@@ -36,12 +39,19 @@ function cleanPassword(value) {
   if (password.length < 8 || password.length > 100) fail(400, 'Şifre en az 8 karakter olmalı');
   return password;
 }
+/** Boşsa null döner. */
+function cleanEmail(value) {
+  const email = String(value || '').trim().toLowerCase();
+  if (!email) return null;
+  if (email.length > 100 || !/^[^\s@,;<>"]+@[^\s@,;<>"]+\.[a-z]{2,}$/.test(email)) fail(400, 'E-posta adresi geçersiz');
+  return email;
+}
 const cleanPhone = (value) => normalizePhone(value) || fail(400, 'Telefon numarası geçersiz');
 
 async function authenticate(token) {
   if (!token) return null;
   const [user] = await db.rows(
-    'SELECT id, phone, name, status FROM users WHERE token_hash = $1', [sha256(token)]);
+    'SELECT id, phone, name, status, email FROM users WHERE token_hash = $1', [sha256(token)]);
   return user || null;
 }
 
@@ -91,6 +101,24 @@ async function connectInvited(inviterId, userId) {
 /** Şifre yenileme isteklerini yanıtlayan kişi; ADMIN_PHONE ayarlı değilse null. */
 const adminPhone = normalizePhone(process.env.ADMIN_PHONE);
 
+const publicUrl = (process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || '').replace(/\/$/, '');
+
+async function sendMail(to, subject, text) {
+  if (allMails.blocked('all')) throw new Error('Günlük e-posta sınırı doldu');
+  allMails.add('all');
+  await mail.send(to, subject, text);
+}
+
+/** Yenileme bağlantısını e-postayla yollar. Gönderilemezse istek yöneticiye kalır. */
+async function mailReset(user) {
+  const code = newInviteCode();
+  await sendMail(user.email, 'Bas Konuş şifre yenileme',
+    `Merhaba ${user.name},\n\nYeni şifreni belirlemek için bu bağlantıyı 30 dakika içinde telefonunda aç:\n` +
+    `${publicUrl}/sifre/${code}\n\nBunu sen istemediysen hiçbir şey yapma, şifren değişmez.`);
+  await db.rows(`UPDATE password_resets SET code_hash = $1, expires_at = now() + interval '30 minutes'
+    WHERE user_id = $2`, [sha256(code), user.id]);
+}
+
 /** Yenileme kodunun ait olduğu kullanıcı; geçersizse undefined. */
 async function resetTarget(code) {
   // Yönetici kendi şifresini unutursa Render'da ADMIN_RESET_CODE tanımlayıp onu kullanır
@@ -114,11 +142,12 @@ const open = {
     }
     const phone = cleanPhone(body.phone);
     const name = cleanName(body.name, 'Ad');
+    const email = cleanEmail(body.email);
     const password = await hashPassword(cleanPassword(body.password));
     const token = newToken();
     const created = await db.rows(
-      `INSERT INTO users (phone, name, password, token_hash) VALUES ($1, $2, $3, $4)
-       ON CONFLICT (phone) DO NOTHING RETURNING id`, [phone, name, password, sha256(token)]);
+      `INSERT INTO users (phone, name, password, token_hash, email) VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (phone) DO NOTHING RETURNING id`, [phone, name, password, sha256(token), email]);
     if (!created.length) fail(409, 'Bu numara zaten kayıtlı, giriş yap');
     if (inviter) await connectInvited(inviter.id, created[0].id);
     return { token };
@@ -139,17 +168,25 @@ const open = {
     return { token };
   },
 
-  /** İsteği yöneticiye iletir. Numara kayıtlı olmasa da aynı cevap döner. */
+  /** Bağlantıyı kurtarma e-postasına yollar; e-posta yoksa isteği yöneticiye iletir. Numara kayıtlı olmasa da aynı cevap döner. */
   async forgot_password(body) {
-    if (!adminPhone) fail(503, 'Şifre yenileme henüz açılmadı, uygulama yöneticisine ulaş');
+    if (!adminPhone && !mail.enabled) fail(503, 'Şifre yenileme henüz açılmadı, uygulama yöneticisine ulaş');
     const phone = cleanPhone(body.phone);
     if (resetRequests.blocked(phone)) fail(429, 'Çok fazla istek gönderdin, bir saat sonra tekrar dene');
     resetRequests.add(phone);
-    await db.rows(`INSERT INTO password_resets (user_id, expires_at)
-      SELECT id, now() + interval '1 day' FROM users WHERE phone = $1
-      ON CONFLICT (user_id) DO UPDATE SET code_hash = NULL, expires_at = EXCLUDED.expires_at`, [phone]);
-    const [admin] = await db.rows('SELECT id FROM users WHERE phone = $1', [adminPhone]);
-    if (admin) realtime.refresh([admin.id]);
+    const [user] = await db.rows('SELECT id, name, email FROM users WHERE phone = $1', [phone]);
+    if (!user) return;
+    await db.rows(`INSERT INTO password_resets (user_id, expires_at) VALUES ($1, now() + interval '1 day')
+      ON CONFLICT (user_id) DO UPDATE SET code_hash = NULL, expires_at = EXCLUDED.expires_at`, [user.id]);
+    const notifyAdmin = async () => {
+      const [admin] = await db.rows('SELECT id FROM users WHERE phone = $1', [adminPhone]);
+      if (admin) realtime.refresh([admin.id]);
+    };
+    // Cevap beklemez; süre farkından numaranın kayıtlı olup olmadığı anlaşılmasın
+    (user.email && mail.enabled ? mailReset(user) : notifyAdmin()).catch((err) => {
+      console.warn(err.message);
+      return notifyAdmin();
+    }).catch((err) => console.warn(err.message));
   },
 
   async reset_password(body) {
@@ -216,6 +253,19 @@ const authed = {
     await db.rows('UPDATE users SET name = $1, status = $2 WHERE id = $3', [name, status, user.id]);
     realtime.updateUser(user.id, { name, status });
     realtime.refresh([user.id, ...(await relatedUserIds(user.id))]);
+  },
+
+  /** Kurtarma e-postasını değiştirir ve adrese bilgi postası yollar. */
+  async set_email(user, body) {
+    const email = cleanEmail(body.email);
+    if (emailChanges.blocked(user.id)) fail(429, 'Bugün çok fazla değiştirdin, yarın tekrar dene');
+    emailChanges.add(user.id);
+    await db.rows('UPDATE users SET email = $1 WHERE id = $2', [email, user.id]);
+    if (email && mail.enabled) {
+      sendMail(email, 'Bas Konuş kurtarma e-postası', `Merhaba ${user.name},\n\n` +
+        'Bu adres Bas Konuş hesabının kurtarma e-postası oldu. Şifreni unutursan yenileme bağlantısı buraya gelecek.')
+        .catch((err) => console.warn(err.message));
+    }
   },
 
   async logout(user) {

@@ -98,20 +98,26 @@ class MainActivity : ComponentActivity() {
         if (hasFocus) readInviteFromClipboard() else repository.stopTalking()
     }
 
+    override fun onStart() {
+        super.onStart()
+        repository.mainVisible = true
+    }
+
     override fun onStop() {
+        repository.mainVisible = false
         repository.stopTalking()
         super.onStop()
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         val key = openConversation
-        if (key == null || !isVolumeKey(keyCode)) return super.onKeyDown(keyCode, event)
+        if (key == null || !isVolumeKey(keyCode) || !repository.settings.volumeKeysTalk) return super.onKeyDown(keyCode, event)
         if (event.repeatCount == 0) startTalking(key)
         return true
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
-        if (openConversation == null || !isVolumeKey(keyCode)) return super.onKeyUp(keyCode, event)
+        if (openConversation == null || !isVolumeKey(keyCode) || !repository.settings.volumeKeysTalk) return super.onKeyUp(keyCode, event)
         repository.stopTalking()
         return true
     }

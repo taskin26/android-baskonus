@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS users (
   token_hash TEXT UNIQUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT;
 -- status: accepted | outgoing (istek gönderdim) | incoming (bana istek geldi) | blocked
 CREATE TABLE IF NOT EXISTS contacts (
   user_id INT NOT NULL REFERENCES users ON DELETE CASCADE,

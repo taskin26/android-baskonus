@@ -117,7 +117,7 @@ fun TalkScreen(
         Spacer(Modifier.height(24.dp))
         VolumeControl(repository)
         Spacer(Modifier.weight(1f))
-        Text(
+        if (repository.settings.volumeKeysTalk) Text(
             "Bu ekranda ses tuşlarına basılı tutarak da konuşabilirsin.",
             style = MaterialTheme.typography.bodySmall,
             textAlign = TextAlign.Center

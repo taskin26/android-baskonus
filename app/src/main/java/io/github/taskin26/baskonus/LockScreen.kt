@@ -1,5 +1,6 @@
 package io.github.taskin26.baskonus
 
+import android.annotation.SuppressLint
 import android.app.AppOpsManager
 import android.app.KeyguardManager
 import android.content.Context
@@ -11,7 +12,7 @@ import android.provider.Settings
 import android.util.Log
 import androidx.core.net.toUri
 
-/** Ekran kilitliyken gelen konuşmada [IncomingActivity] ekranını açma ve gereken izinler. */
+/** Konuşma gelince [IncomingActivity] ekranını öne getirme ve arka planda çalışma izinleri. */
 object LockScreen {
     // Xiaomi'nin kendi izinleri; Android'de karşılığı yok
     private const val XIAOMI_OP_SHOW_WHEN_LOCKED = 10020
@@ -32,7 +33,10 @@ object LockScreen {
         }
     }.getOrDefault(false)
 
-    fun isReady(context: Context) = canDrawOverlays(context) && hasXiaomiPermissions(context)
+    /** Ekran kapalıyken dinleyip cevap verebilmek için her şey hazır mı? */
+    fun isReady(context: Context) = isBatteryUnrestricted(context) &&
+        (context.repository.settings.bringToFront == BringToFront.NEVER ||
+            canDrawOverlays(context) && hasXiaomiPermissions(context))
 
     fun requestOverlay(context: Context) {
         val uri = "package:${context.packageName}".toUri()
@@ -41,18 +45,41 @@ object LockScreen {
 
     fun requestXiaomiPermissions(context: Context) {
         val editor = Intent("miui.intent.action.APP_PERM_EDITOR").putExtra("extra_pkgname", context.packageName)
-        runCatching { context.startActivity(editor) }.onFailure {
-            val details = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${context.packageName}".toUri())
-            runCatching { context.startActivity(details) }
-        }
+        runCatching { context.startActivity(editor) }.onFailure { openAppDetails(context) }
     }
 
-    /** Telefon kullanılıyorsa yapılan işi bölmez; yalnızca ekran kapalı veya kilitliyken açar. */
-    fun openIfLocked(context: Context, key: ConversationKey) {
-        if (!context.repository.openWhenLocked || !canDrawOverlays(context)) return
-        val inUse = context.getSystemService(PowerManager::class.java).isInteractive &&
-            !context.getSystemService(KeyguardManager::class.java).isKeyguardLocked
-        if (inUse) return
+    fun isBatteryUnrestricted(context: Context) =
+        context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName)
+
+    @SuppressLint("BatteryLife") // Telsiz gibi sürekli dinleyen uygulama; kullanıcı kendisi onaylar
+    fun requestBattery(context: Context) {
+        val uri = "package:${context.packageName}".toUri()
+        runCatching { context.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, uri)) }
+            .onFailure { openAppDetails(context) }
+    }
+
+    /** Xiaomi'nin "Otomatik başlatma" listesi. */
+    fun openXiaomiAutoStart(context: Context) {
+        val intent = Intent().setClassName(
+            "com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"
+        )
+        runCatching { context.startActivity(intent) }.onFailure { openAppDetails(context) }
+    }
+
+    private fun openAppDetails(context: Context) {
+        val uri = "package:${context.packageName}".toUri()
+        runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, uri)) }
+    }
+
+    /** Ayara göre konuşma ekranını öne getirir. */
+    fun bringToFront(context: Context, key: ConversationKey) {
+        val settings = context.repository.settings
+        if (settings.bringToFront == BringToFront.NEVER || !canDrawOverlays(context)) return
+        val screenOn = context.getSystemService(PowerManager::class.java).isInteractive
+        val locked = context.getSystemService(KeyguardManager::class.java).isKeyguardLocked
+        val inUse = screenOn && !locked
+        if (!screenOn && !settings.turnScreenOn) return
+        if (inUse && (settings.bringToFront != BringToFront.ALWAYS || context.repository.mainVisible)) return
         runCatching { context.startActivity(IncomingActivity.intent(context, key)) }
             .onFailure { Log.w("LockScreen", "Konuşma ekranı açılamadı", it) }
     }

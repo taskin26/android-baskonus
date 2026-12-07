@@ -63,7 +63,8 @@ fun HomeScreen(
     tab: Int,
     onTab: (Int) -> Unit,
     onOpen: (ConversationKey) -> Unit,
-    onProfile: () -> Unit
+    onProfile: () -> Unit,
+    onSettings: () -> Unit
 ) {
     val connected by repository.connected.collectAsStateWithLifecycle()
     val talk by repository.talk.collectAsStateWithLifecycle()
@@ -94,9 +95,10 @@ fun HomeScreen(
                 }
             }
             TextButton(onClick = onProfile) { Text("Profilim") }
+            TextButton(onClick = onSettings) { Text("Ayarlar") }
         }
         newVersion?.let { UpdateBanner(it) }
-        LockScreenTip(repository, onProfile)
+        SetupTip(repository, data.me.email != null, onSettings, onProfile)
         data.resetRequests.firstOrNull()?.let { ResetRequestCard(repository, it) }
         (talk as? TalkState.Hearing)?.let { hearing ->
             Button(
