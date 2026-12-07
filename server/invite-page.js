@@ -1,4 +1,18 @@
-/** [code] yalnızca harf, rakam ve tire içerir (yol deseni index.js içinde denetlenir). */
+const steps = (code) => `  <p>Telsiz gibi konuşmaya davet edildin. Uygulama Android telefonlarda çalışır.</p>
+  <h2>1. Uygulamayı indir ve kur</h2>
+  <a class="main" id="download" href="/bas-konus.apk">İndir</a>
+  <small>Telefon sorarsa bu kaynaktan yüklemeye izin ver.</small>
+  <h2>2. Daveti uygulamada aç</h2>
+  <a class="second" href="intent://davet/${code}#Intent;scheme=baskonus;package=io.github.taskin26.baskonus;end">Daveti aç</a>
+  <small>Kod yazman gerekmez. Numaranla kayıt ol, yeter.</small>
+<script>
+  // Kurulumdan sonra uygulama doğrudan açılırsa daveti panodan alır
+  document.getElementById('download').addEventListener('click', () => {
+    if (navigator.clipboard) navigator.clipboard.writeText(location.origin + location.pathname).catch(() => {});
+  });
+</script>`;
+
+/** Geçersiz davette [code] null olur. Değilse yalnızca harf, rakam ve tire içerir (yol deseni index.js içinde denetlenir). */
 module.exports = (code) => `<!DOCTYPE html>
 <html lang="tr">
 <head>
@@ -28,20 +42,8 @@ module.exports = (code) => `<!DOCTYPE html>
 <body>
 <main>
   <h1>Bas Konuş</h1>
-  <p>Telsiz gibi konuşmaya davet edildin. Uygulama Android telefonlarda çalışır.</p>
-  <h2>1. Uygulamayı indir ve kur</h2>
-  <a class="main" id="download" href="/bas-konus.apk">İndir</a>
-  <small>Telefon sorarsa bu kaynaktan yüklemeye izin ver.</small>
-  <h2>2. Daveti uygulamada aç</h2>
-  <a class="second" href="intent://davet/${code}#Intent;scheme=baskonus;package=io.github.taskin26.baskonus;end">Daveti aç</a>
-  <small>Kod yazman gerekmez. Numaranla kayıt ol, yeter.</small>
+${code ? steps(code) : '  <p>Bu davetin süresi dolmuş veya bağlantı yanlış. Seni davet eden kişiden yeni bir bağlantı iste.</p>'}
 </main>
-<script>
-  // Kurulumdan sonra uygulama doğrudan açılırsa daveti panodan alır
-  document.getElementById('download').addEventListener('click', () => {
-    if (navigator.clipboard) navigator.clipboard.writeText(location.origin + location.pathname).catch(() => {});
-  });
-</script>
 </body>
 </html>
 `;

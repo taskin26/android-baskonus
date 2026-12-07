@@ -73,6 +73,9 @@ const inviterOf = async (code) => (await db.rows(
   `SELECT u.id, u.name FROM invites i JOIN users u ON u.id = i.user_id
    WHERE i.code = $1 AND i.expires_at > now()`, [code]))[0];
 
+const isValidInvite = async (code) =>
+  safeEqual(code, process.env.INVITE_CODE) || Boolean(await inviterOf(code));
+
 /** Davet eden ile geleni onay beklemeden kişi yapar; aralarında engel varsa dokunmaz. */
 async function connectInvited(inviterId, userId) {
   if (inviterId === userId) return;
@@ -90,7 +93,7 @@ const open = {
     if (inviteFailures.blocked('all')) fail(429, 'Çok fazla deneme yapıldı, sonra tekrar dene');
     const invite = String(body.invite || '').trim();
     const inviter = await inviterOf(invite);
-    if (!inviter && !safeEqual(invite, process.env.INVITE_CODE)) {
+    if (!inviter && !(await isValidInvite(invite))) {
       inviteFailures.add('all');
       fail(403, 'Davet kodu yanlış veya süresi dolmuş');
     }
@@ -332,4 +335,4 @@ async function call(method, token, body) {
   return authed[method](user, body);
 }
 
-module.exports = { call, authenticate, relatedUserIds, ApiError };
+module.exports = { call, isValidInvite, authenticate, relatedUserIds, ApiError };

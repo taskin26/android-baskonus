@@ -62,7 +62,7 @@ class MainActivity : ComponentActivity() {
         if (repository.token.value != null || repository.pendingInvite.value != null) return
         val clip = runCatching { getSystemService(ClipboardManager::class.java).primaryClip }.getOrNull() ?: return
         if (clip.itemCount == 0) return
-        Invite.codeFromClipboard(clip.getItemAt(0).text?.toString())?.let(repository::setPendingInvite)
+        Invite.codeFromClipboard(clip.getItemAt(0).text?.toString())?.let(repository::offerClipboardInvite)
     }
 
     private var permissionsAsked = false

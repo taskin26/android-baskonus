@@ -111,7 +111,7 @@ fun LoginScreen(repository: Repository) {
                         repository.signIn("login", "phone" to phone, "password" to password)
                     }
                     // Davet geçersizse elle yazılabilsin
-                    if (error?.startsWith("Davet kodu") == true) repository.setPendingInvite(null)
+                    if (error?.startsWith("Davet kodu") == true) repository.rejectPendingInvite()
                     busy = false
                 }
             }

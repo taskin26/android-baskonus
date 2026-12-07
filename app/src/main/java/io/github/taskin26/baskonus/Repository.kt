@@ -241,6 +241,18 @@ class Repository(context: Context) {
         _pendingInvite.value = code
     }
 
+    /** Sunucunun reddettiği kod; panoda durduğu için yeniden alınmasın. */
+    private var rejectedInvite: String? = null
+
+    fun rejectPendingInvite() {
+        rejectedInvite = pendingInvite.value ?: rejectedInvite
+        _pendingInvite.value = null
+    }
+
+    fun offerClipboardInvite(code: String) {
+        if (code != rejectedInvite) _pendingInvite.value = code
+    }
+
     /** Davet kodunu alıp [onReady] ile paylaşıma verir. */
     fun createInvite(phone: String?, onReady: (code: String, phone: String?) -> Unit) {
         launchSafely {

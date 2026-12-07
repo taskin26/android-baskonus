@@ -152,6 +152,10 @@ test('kişisel davet', async () => {
 
   const page = await fetch(`http://127.0.0.1:${PORT}/davet/${invite.code}`);
   assert.match(await page.text(), new RegExp(`intent://davet/${invite.code}#`));
+  const expired = await fetch(`http://127.0.0.1:${PORT}/davet/deneme`);
+  assert.equal(expired.status, 404);
+  assert.doesNotMatch(await expired.text(), /bas-konus\.apk|intent:/);
+  assert.equal((await fetch(`http://127.0.0.1:${PORT}/davet/${INVITE}`)).status, 200);
   assert.equal((await fetch(`http://127.0.0.1:${PORT}/davet/%22%3E%3Cscript%3E`)).status, 404);
 });
 

@@ -49,13 +49,15 @@ const server = http.createServer(async (req, res) => {
       const token = /^Bearer (.+)$/.exec(req.headers.authorization || '')?.[1];
       reply(res, 200, await api.call(match[1], token, await readJson(req)));
     } else if (/^\/davet\/[A-Za-z0-9-]{1,64}$/.test(req.url.split('?')[0])) {
-      res.writeHead(200, {
+      const code = req.url.split('?')[0].slice('/davet/'.length);
+      const valid = await api.isValidInvite(code);
+      res.writeHead(valid ? 200 : 404, {
         'Content-Type': 'text/html; charset=utf-8',
         'Cache-Control': 'no-store',
         'Referrer-Policy': 'no-referrer',
         'X-Robots-Tag': 'noindex'
       });
-      res.end(invitePage(req.url.split('?')[0].slice('/davet/'.length)));
+      res.end(invitePage(valid ? code : null));
     } else if (req.url === '/bas-konus.apk' && fs.existsSync(APK)) {
       res.writeHead(200, {
         'Content-Type': 'application/vnd.android.package-archive',
