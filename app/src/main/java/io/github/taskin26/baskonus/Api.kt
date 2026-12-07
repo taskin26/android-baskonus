@@ -47,6 +47,15 @@ class Api(private val client: OkHttpClient, private val baseUrl: String) {
             throw ApiException(502, "Sunucudan beklenmeyen cevap geldi, tekrar dene")
         }
 
+    /** Yayındaki son sürüm bu uygulamadan yeniyse adını, değilse null döner. */
+    suspend fun newerVersion(): String? = withContext(Dispatchers.IO) {
+        client.newCall(Request.Builder().url("$baseUrl/surum").build()).execute().use { response ->
+            if (!response.isSuccessful) return@use null
+            val json = runCatching { JSONObject(response.body?.string().orEmpty()) }.getOrNull()
+            json?.optString("versionName")?.takeIf { json.optInt("versionCode") > BuildConfig.VERSION_CODE }
+        }
+    }
+
     suspend fun callRaw(method: String, token: String?, vararg params: Pair<String, Any?>): ByteArray =
         withContext(Dispatchers.IO) {
             val json = JSONObject()

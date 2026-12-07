@@ -57,14 +57,17 @@ const server = http.createServer(async (req, res) => {
       });
       res.end(invitePage(valid ? code : null));
     } else if (req.url === '/bas-konus.apk') {
-      const apk = await latestApk();
+      const { apk, version } = await latestApk();
       res.writeHead(200, {
         'Content-Type': 'application/vnd.android.package-archive',
-        'Content-Disposition': 'attachment; filename="Bas-Konus.apk"',
+        'Content-Disposition': `attachment; filename="Bas-Konus-${version.versionName}.apk"`,
         'Content-Length': apk.length,
         'Cache-Control': 'no-cache'
       });
       res.end(apk);
+    } else if (req.url === '/surum') {
+      const { versionCode, versionName } = (await latestApk()).version;
+      reply(res, 200, { versionCode, versionName });
     } else if (req.url === '/') {
       res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('Bas Konuş sunucusu çalışıyor\n');

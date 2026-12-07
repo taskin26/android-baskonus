@@ -190,7 +190,7 @@ private fun VolumeControl(repository: Repository) {
         )
         FilledTonalButton(
             onClick = { repository.changeVolume(up = true) },
-            enabled = percent < 200,
+            enabled = percent < Repository.MAX_VOLUME_PERCENT,
             modifier = Modifier.semantics { contentDescription = "Sesi artır" }
         ) { Text("+", style = MaterialTheme.typography.headlineSmall) }
     }

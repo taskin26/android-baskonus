@@ -2,6 +2,7 @@ package io.github.taskin26.baskonus
 
 import android.content.Context
 import android.media.AudioManager
+import android.os.SystemClock
 import androidx.core.content.edit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -27,8 +28,11 @@ sealed interface TalkState {
 
 /** Uygulamanın tek durum kaynağı. Tüm işlevler ana iş parçacığından çağrılır. */
 class Repository(context: Context) {
-    private companion object {
-        const val MAX_BOOST_STEP = 3
+    companion object {
+        const val MAX_BOOST_STEP = 5
+        const val BOOST_STEP_PERCENT = 40
+        const val MAX_VOLUME_PERCENT = 100 + MAX_BOOST_STEP * BOOST_STEP_PERCENT
+        const val UPDATE_CHECK_MS = 30 * 60 * 1000L
     }
 
     private val prefs = context.getSharedPreferences("session", Context.MODE_PRIVATE)
@@ -64,6 +68,11 @@ class Repository(context: Context) {
     private val _notice = MutableStateFlow<String?>(null)
     val notice = _notice.asStateFlow()
 
+    /** Güncelleme varsa yeni sürümün adı. */
+    private val _newVersion = MutableStateFlow<String?>(null)
+    val newVersion = _newVersion.asStateFlow()
+    private var updateCheckedAt = 0L
+
     /** Bağlantıdan veya panodan gelen, henüz kullanılmamış davet kodu. */
     private val _pendingInvite = MutableStateFlow<String?>(null)
     val pendingInvite = _pendingInvite.asStateFlow()
@@ -92,6 +101,20 @@ class Repository(context: Context) {
         val current = token.value ?: return
         audio.startPlayback()
         socket.connect(current)
+        checkForUpdate()
+    }
+
+    private fun checkForUpdate() {
+        val now = SystemClock.elapsedRealtime()
+        if (updateCheckedAt != 0L && now - updateCheckedAt < UPDATE_CHECK_MS) return
+        updateCheckedAt = now
+        scope.launch {
+            try {
+                _newVersion.value = api.newerVersion()
+            } catch (_: IOException) {
+                updateCheckedAt = 0 // Uygulama yeniden açılınca tekrar denenir
+            }
+        }
     }
 
     fun goOffline() {
@@ -195,7 +218,7 @@ class Repository(context: Context) {
 
     private var boostStep = prefs.getInt("boost", 0).coerceIn(0, MAX_BOOST_STEP)
     private val _volumePercent = MutableStateFlow(0)
-    /** 0-100 telefonun sesi, 100-200 ek güçlendirme. */
+    /** 0-100 telefonun sesi, 100-300 ek güçlendirme. */
     val volumePercent = _volumePercent.asStateFlow()
 
     init {
@@ -208,7 +231,7 @@ class Repository(context: Context) {
     fun refreshVolume() {
         val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
         val base = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / max
-        _volumePercent.value = if (base == 100) 100 + boostStep * 100 / MAX_BOOST_STEP else base
+        _volumePercent.value = if (base == 100) 100 + boostStep * BOOST_STEP_PERCENT else base
     }
 
     fun changeVolume(up: Boolean) {

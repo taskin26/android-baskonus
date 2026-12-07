@@ -18,6 +18,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ListItem
@@ -39,7 +41,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.taskin26.baskonus.BuildConfig
 import io.github.taskin26.baskonus.Contact
 import io.github.taskin26.baskonus.ConversationKey
 import io.github.taskin26.baskonus.Invite
@@ -62,6 +66,7 @@ fun HomeScreen(
 ) {
     val connected by repository.connected.collectAsStateWithLifecycle()
     val talk by repository.talk.collectAsStateWithLifecycle()
+    val newVersion by repository.newVersion.collectAsStateWithLifecycle()
     val unheard = data.messages.count { !it.heard }
 
     Column(Modifier.fillMaxSize()) {
@@ -89,6 +94,7 @@ fun HomeScreen(
             }
             TextButton(onClick = onProfile) { Text("Profilim") }
         }
+        newVersion?.let { UpdateBanner(it) }
         (talk as? TalkState.Hearing)?.let { hearing ->
             Button(
                 onClick = { onOpen(hearing.key) },
@@ -105,6 +111,29 @@ fun HomeScreen(
             0 -> ContactsTab(repository, data, onOpen)
             1 -> GroupsTab(repository, data, onOpen)
             else -> MessagesTab(repository, data)
+        }
+    }
+}
+
+@Composable
+private fun UpdateBanner(version: String) {
+    val context = LocalContext.current
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+    ) {
+        Row(
+            Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Yeni sürüm var: $version", style = MaterialTheme.typography.titleMedium)
+                Text("İndir, inen dosyayı aç, Güncelle'ye bas.", style = MaterialTheme.typography.bodySmall)
+            }
+            Button(onClick = {
+                val intent = Intent(Intent.ACTION_VIEW, "${BuildConfig.SERVER_URL}/bas-konus.apk".toUri())
+                runCatching { context.startActivity(intent) }
+            }) { Text("İndir") }
         }
     }
 }
