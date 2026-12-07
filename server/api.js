@@ -5,7 +5,7 @@ const {
   hashPassword, checkPassword, newToken, newInviteCode, sha256, safeEqual, normalizePhone, Limiter
 } = require('./auth');
 
-const MAX_GROUP_MEMBERS = 50;
+const MAX_GROUP_MEMBERS = 150;
 const MAX_GROUPS = 50;
 const MAX_CONTACTS = 500;
 
