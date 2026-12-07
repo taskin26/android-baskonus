@@ -262,11 +262,12 @@ fun ProfileScreen(repository: Repository, me: Me, onBack: () -> Unit) {
         TextButton(onClick = onBack) { Text("‹ Geri") }
         Text("Profilim", style = MaterialTheme.typography.headlineMedium)
         Text(me.phone, style = MaterialTheme.typography.titleMedium)
-        Field("Adın", name, { name = it })
+        Field("Adın veya lakabın", name, { name = it })
         Button(
             enabled = name.trim() != me.name,
             onClick = { repository.action("update_profile", "name" to name) }
         ) { Text("Adı kaydet") }
+        CodeEmojiPicker(me.emoji) { repository.action("update_profile", "emoji" to it) }
         Field("Kurtarma e-postası", email, { email = it }, KeyboardType.Email)
         Text("Şifreni unutursan yenileme bağlantısı bu adrese gelir.", style = MaterialTheme.typography.bodySmall)
         Button(

@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS users (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS emoji TEXT;
 -- status: accepted | outgoing (istek gönderdim) | incoming (bana istek geldi) | blocked
 CREATE TABLE IF NOT EXISTS contacts (
   user_id INT NOT NULL REFERENCES users ON DELETE CASCADE,
@@ -53,6 +54,16 @@ CREATE TABLE IF NOT EXISTS messages (
   duration_ms INT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Emoji iletilerinde ses boştur
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS emoji TEXT;
+-- Haftanın gevezesi: week, İstanbul saatine göre pazartesi günü
+CREATE TABLE IF NOT EXISTS talk_stats (
+  group_id INT NOT NULL REFERENCES groups ON DELETE CASCADE,
+  user_id INT NOT NULL REFERENCES users ON DELETE CASCADE,
+  week DATE NOT NULL,
+  ms INT NOT NULL,
+  PRIMARY KEY (group_id, week, user_id)
+);
 CREATE INDEX IF NOT EXISTS messages_sender ON messages (sender_id);
 CREATE TABLE IF NOT EXISTS message_recipients (
   message_id INT NOT NULL REFERENCES messages ON DELETE CASCADE,
@@ -84,6 +95,7 @@ async function transaction(fn) {
 
 /** Süresi dolan ve alıcısı kalmayan ses kayıtlarını siler. */
 async function cleanup() {
+  await pool.query("DELETE FROM talk_stats WHERE week < now() - interval '30 days'");
   await pool.query('DELETE FROM invites WHERE expires_at < now()');
   await pool.query('DELETE FROM password_resets WHERE expires_at < now()');
   await pool.query(`DELETE FROM messages m WHERE created_at < now() - interval '7 days'
@@ -91,6 +103,7 @@ async function cleanup() {
 }
 
 module.exports = {
+  THIS_WEEK: "date_trunc('week', now() AT TIME ZONE 'Europe/Istanbul')::date",
   rows,
   transaction,
   cleanup,

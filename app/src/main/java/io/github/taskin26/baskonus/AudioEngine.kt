@@ -33,6 +33,7 @@ class AudioEngine(
         const val SAMPLE_RATE = 16000
         const val ENCODING = AudioFormat.ENCODING_PCM_16BIT
         const val PCM_FRAME_BYTES = Adpcm.SAMPLES * 2
+        val END_OF_TALK = ByteArray(0)
         const val IDLE_TIMEOUT_MS = 300L
         const val BUFFER_FRAMES = 10 // 200 ms, ağ dalgalanmasını gizler
     }
@@ -40,6 +41,14 @@ class AudioEngine(
     /** Dinlenen sese uygulanan ek güçlendirme (1 = yok). */
     @Volatile
     var boost = 1f
+
+    /** Gelen konuşmaya uygulanan telsiz efekti. */
+    @Volatile
+    var radioMode = RadioMode.OFF
+
+    /** Konuşurken kullanılan ses. */
+    @Volatile
+    var voice = Voice.NORMAL
 
     private var recordJob: Job? = null
     private var playbackJob: Job? = null
@@ -51,19 +60,27 @@ class AudioEngine(
         playbackJob = scope.launch(Dispatchers.IO) {
             var track: AudioTrack? = null
             var leveler = Leveler()
+            var radio = RadioEffect(radioMode)
             try {
                 while (isActive) {
                     val frame = incoming.poll(IDLE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-                    if (frame == null) {
+                    if (frame == null || frame === END_OF_TALK) {
+                        if (frame != null) track?.writeAll(radio.closing())
                         // Konuşma bitti: tamponda kalan çalınır. Sonraki konuşmada tampon yeniden dolar.
                         track?.drainAndRelease()
                         track = null
                         leveler = Leveler()
                         continue
                     }
-                    val current = track ?: createTrack().also { track = it; it.play() }
+                    val current = track ?: createTrack().also {
+                        track = it
+                        radio = RadioEffect(radioMode)
+                        it.play()
+                        it.writeAll(radio.opening())
+                    }
                     val pcm = Adpcm.decode(frame)
                     leveler.process(pcm, boost)
+                    radio.process(pcm)
                     if (current.write(pcm, 0, pcm.size) < 0) {
                         current.release()
                         track = null
@@ -87,19 +104,49 @@ class AudioEngine(
         while (!incoming.offer(frame)) incoming.poll() // Gecikme birikmesin: en eskiyi at
     }
 
+    /** Konuşma bitti: kapanış sesi hemen çalınır. */
+    fun endOfTalk() {
+        incoming.offer(END_OF_TALK)
+    }
+
+    private fun AudioTrack.writeAll(pcm: ShortArray) {
+        if (pcm.isNotEmpty()) write(pcm, 0, pcm.size)
+    }
+
     fun clearIncoming() = incoming.clear()
 
     /** Kayıtlı sesi sonuna kadar çalar; coroutine iptal edilirse susar. */
     suspend fun playClip(data: ByteArray) = withContext(Dispatchers.IO) {
         val track = createTrack()
         val leveler = Leveler()
+        val radio = RadioEffect(radioMode)
         try {
             track.play()
+            if (data.isNotEmpty()) track.writeAll(radio.opening())
             for (offset in 0..data.size - Adpcm.FRAME_BYTES step Adpcm.FRAME_BYTES) {
                 if (!isActive) break
                 val pcm = Adpcm.decode(data, offset)
                 leveler.process(pcm, boost)
+                radio.process(pcm)
                 if (track.write(pcm, 0, pcm.size) < 0) break
+            }
+            if (isActive) track.writeAll(radio.closing())
+            track.stop()
+            delay(bufferMs(track))
+        } finally {
+            track.release()
+        }
+    }
+
+    /** Kısa bir sesi yalnızca bu telefonda çalar. */
+    suspend fun playLocal(pcm: ShortArray) = withContext(Dispatchers.IO) {
+        if (pcm.isEmpty()) return@withContext
+        val track = createTrack()
+        try {
+            track.play()
+            for (offset in pcm.indices step Adpcm.SAMPLES) {
+                if (!isActive) break
+                track.write(pcm, offset, minOf(Adpcm.SAMPLES, pcm.size - offset))
             }
             track.stop()
             delay(bufferMs(track))
@@ -177,6 +224,7 @@ class AudioEngine(
             val effects = createEffects(recorder.audioSessionId)
             try {
                 val encoder = Adpcm.Encoder()
+                val changer = VoiceChanger(voice)
                 val pcm = ShortArray(Adpcm.SAMPLES)
                 var offset = 0
                 while (isActive) {
@@ -187,6 +235,7 @@ class AudioEngine(
                     }
                     offset += read
                     if (offset == pcm.size) {
+                        changer.process(pcm)
                         if (isActive) onFrameCaptured(encoder.encode(pcm))
                         offset = 0
                     }

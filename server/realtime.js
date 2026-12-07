@@ -1,12 +1,15 @@
 /**
  * Canlı konuşma. İstemci önce {type:'auth', token} gönderir.
  * İstemciden: talk_start {kind:'user'|'group', id}, talk_stop, keepalive, ikili ses çerçeveleri
- * Sunucudan:  ready, auth_failed, refresh, talk_granted {live, missed}, talk_denied {reason},
+ *             emoji {kind, id, emoji}, nudge {id}
+ * Sunucudan:  emoji {from, kind, id, emoji}, nudge {from, kind, id}, ready, auth_failed, refresh, talk_granted {live, missed}, talk_denied {reason},
  *             talk_ended {reason}, notice {text}, hear_start {from, kind, id, name}, hear_end
  * Ses: 20 ms'lik IMA ADPCM çerçeveleri (4 bayt başlık + 160 bayt, 16 kHz mono).
  */
 const WebSocket = require('ws');
 const db = require('./db');
+const { Limiter } = require('./auth');
+const { isEmoji, displayName } = require('./emoji');
 
 const FRAME_BYTES = 164;
 const FRAME_MS = 20;
@@ -17,6 +20,10 @@ const SILENCE_MS = 4000; // Söz alıp ses göndermeyen kanalı kilitlemesin
 const MAX_BACKLOG_BYTES = 64 * 1024;
 const MAX_STORED_PER_SENDER = 10 * 1024 * 1024;
 const AUTH_TIMEOUT_MS = 10 * 1000;
+
+const emojiLimit = new Limiter(60, 10 * 60 * 1000);
+const nudgePairs = new Limiter(1, 15 * 1000);
+const nudgeLimit = new Limiter(20, 60 * 60 * 1000);
 
 const online = new Map(); // userId -> ws
 const groupTalks = new Map(); // groupId -> talk
@@ -55,7 +62,7 @@ async function resolveTarget(user, kind, id) {
     const rows = await db.rows(`SELECT 1 FROM contacts
       WHERE user_id = $1 AND peer_id = $2 AND status = 'accepted'`, [user.id, id]);
     // Alıcı tarafında sohbet, konuşanın adıyla görünür
-    return rows.length ? { recipients: [id], conversation: { kind, id: user.id, name: user.name } } : null;
+    return rows.length ? { recipients: [id], conversation: { kind, id: user.id, name: displayName(user) } } : null;
   }
   if (kind === 'group') {
     const rows = await db.rows(`SELECT m.user_id, g.name FROM group_members m
@@ -75,9 +82,9 @@ async function startTalk(ws, { kind, id }) {
   const deny = (reason) => send(ws, { type: 'talk_denied', reason });
   const target = await resolveTarget(ws.user, kind, id);
   if (!target) return deny('Bu kişi veya grupla konuşamazsın');
-  if (ws.hearing) return deny(`${ws.hearing.speaker.user.name} konuşuyor`);
+  if (ws.hearing) return deny(`${displayName(ws.hearing.speaker.user)} konuşuyor`);
   const current = target.groupId && groupTalks.get(target.groupId);
-  if (current) return deny(`${current.speaker.user.name} konuşuyor`);
+  if (current) return deny(`${displayName(current.speaker.user)} konuşuyor`);
 
   const now = Date.now();
   const talk = {
@@ -89,7 +96,7 @@ async function startTalk(ws, { kind, id }) {
     if (peer && peer.user.status === 'available' && !peer.hearing && !peer.talk) {
       talk.live.add(peer);
       peer.hearing = talk;
-      send(peer, { type: 'hear_start', from: ws.user.name, ...target.conversation });
+      send(peer, { type: 'hear_start', from: displayName(ws.user), ...target.conversation });
     } else {
       talk.missed.add(userId);
     }
@@ -109,6 +116,9 @@ function endTalk(ws, reason) {
     send(peer, { type: 'hear_end' });
   }
   if (reason) send(ws, { type: 'talk_ended', reason });
+  if (talk.groupId && talk.frames.length) {
+    countTalk(talk).catch((err) => console.warn('Süre yazılamadı:', err.message));
+  }
   storeMissed(talk).catch((err) => console.error('Ses kaydedilemedi:', err.message));
 }
 
@@ -131,6 +141,54 @@ async function storeMissed(talk) {
     SELECT m.id, u.id FROM m, users u WHERE u.id = ANY($5)`,
   [sender.id, talk.groupId, audio, durationMs, ids]);
   refresh(ids);
+}
+
+/** Haftanın gevezesi için grup konuşma süresini toplar. */
+const countTalk = (talk) => db.rows(`INSERT INTO talk_stats (group_id, user_id, week, ms)
+  VALUES ($1, $2, ${db.THIS_WEEK}, $3)
+  ON CONFLICT (group_id, week, user_id) DO UPDATE SET ms = talk_stats.ms + EXCLUDED.ms`,
+[talk.groupId, talk.speaker.user.id, talk.frames.length * FRAME_MS]);
+
+/** Çevrimiçi olana anında gider, diğerlerinin Kaçırılan listesine düşer. */
+async function sendEmoji(ws, { kind, id, emoji }) {
+  const notice = (text) => send(ws, { type: 'notice', text });
+  if (!isEmoji(emoji)) return;
+  if (emojiLimit.blocked(ws.user.id)) return notice('Biraz yavaş, çok fazla emoji gönderdin');
+  emojiLimit.add(ws.user.id);
+  const target = await resolveTarget(ws.user, kind, id);
+  if (!target) return notice('Bu kişiye veya gruba gönderemezsin');
+  const missed = [];
+  for (const userId of target.recipients) {
+    const peer = online.get(userId);
+    if (peer && peer.user.status === 'available') {
+      send(peer, { type: 'emoji', from: displayName(ws.user), ...target.conversation, emoji });
+    } else {
+      missed.push(userId);
+    }
+  }
+  if (!missed.length) return undefined;
+  await db.rows(`WITH m AS (
+      INSERT INTO messages (sender_id, group_id, audio, duration_ms, emoji) VALUES ($1, $2, '', 0, $3) RETURNING id)
+    INSERT INTO message_recipients (message_id, user_id)
+    SELECT m.id, u.id FROM m, users u WHERE u.id = ANY($4)`,
+  [ws.user.id, target.groupId || null, emoji, missed]);
+  return refresh(missed);
+}
+
+/** Karşı tarafın telefonunu titretir; yalnızca birebir ve sınırlı sayıda. */
+async function nudge(ws, { id }) {
+  const notice = (text) => send(ws, { type: 'notice', text });
+  const target = await resolveTarget(ws.user, 'user', id);
+  if (!target) return notice('Bu kişiyi dürtemezsin');
+  const peer = online.get(id);
+  if (!peer) return notice('Çevrimdışı, dürtülemedi');
+  if (peer.user.status !== 'available') return notice('Meşgul, dürtülemedi');
+  const pair = `${ws.user.id}:${id}`;
+  if (nudgePairs.blocked(pair) || nudgeLimit.blocked(ws.user.id)) return notice('Az önce dürttün, biraz bekle');
+  nudgePairs.add(pair);
+  nudgeLimit.add(ws.user.id);
+  send(peer, { type: 'nudge', from: displayName(ws.user), ...target.conversation });
+  return notice('Dürttün 👉');
 }
 
 function relayAudio(ws, data) {
@@ -220,6 +278,8 @@ function attach(server, api) {
         if (!ws.user || ws.readyState !== WebSocket.OPEN) return undefined;
         if (message.type === 'talk_start') return startTalk(ws, message);
         if (message.type === 'talk_stop') return endTalk(ws);
+        if (message.type === 'emoji') return sendEmoji(ws, message);
+        if (message.type === 'nudge') return nudge(ws, message);
         return undefined;
       });
     });

@@ -30,6 +30,7 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -380,6 +381,10 @@ fun PickPeopleDialog(
 @Composable
 private fun MessagesTab(repository: Repository, data: Snapshot) {
     val playingId by repository.playingId.collectAsStateWithLifecycle()
+    LaunchedEffect(data.messages) { // Emoji görülünce okunmuş sayılır
+        data.messages.filter { it.emoji != null && !it.heard }
+            .forEach { repository.action("message_heard", "id" to it.id) }
+    }
     if (data.messages.isEmpty()) {
         Centered("Kaçırdığın ses yok. Çevrimdışı veya meşgulken gelen sesler 7 gün burada kalır.")
         return
@@ -392,12 +397,16 @@ private fun MessagesTab(repository: Repository, data: Snapshot) {
                 },
                 supportingContent = {
                     val time = DateUtils.getRelativeTimeSpanString(message.createdAt)
-                    Text("${(message.durationMs + 999) / 1000} sn • $time")
+                    Text(if (message.emoji != null) "$time" else "${(message.durationMs + 999) / 1000} sn • $time")
                 },
                 trailingContent = {
                     Row {
-                        TextButton(onClick = { repository.toggleMessage(message) }) {
-                            Text(if (playingId == message.id) "Durdur" else "Dinle")
+                        if (message.emoji != null) {
+                            Text(message.emoji, style = MaterialTheme.typography.headlineMedium)
+                        } else {
+                            TextButton(onClick = { repository.toggleMessage(message) }) {
+                                Text(if (playingId == message.id) "Durdur" else "Dinle")
+                            }
                         }
                         TextButton(onClick = { repository.deleteMessage(message.id) }) { Text("Sil") }
                     }

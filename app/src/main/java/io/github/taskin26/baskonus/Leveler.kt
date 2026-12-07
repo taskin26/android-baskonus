@@ -1,10 +1,6 @@
 package io.github.taskin26.baskonus
 
-import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.pow
-import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.tanh
 
@@ -15,7 +11,6 @@ import kotlin.math.tanh
  */
 class Leveler {
     private companion object {
-        const val SAMPLE_RATE = 16000.0
         const val TARGET_RMS = 9500f
         const val MAX_GAIN = 30f
         const val GATE_RMS = 60f // Bunun altı sessizlik sayılır
@@ -56,40 +51,5 @@ class Leveler {
         if (size <= KNEE) return x
         val soft = KNEE + (1 - KNEE) * tanh((size - KNEE) / (1 - KNEE))
         return if (x < 0) -soft else soft
-    }
-
-    /** İkinci dereceden filtre (RBJ Audio EQ Cookbook formülleri). */
-    private class Biquad(b0: Double, b1: Double, b2: Double, a0: Double, a1: Double, a2: Double) {
-        private val b0 = (b0 / a0).toFloat()
-        private val b1 = (b1 / a0).toFloat()
-        private val b2 = (b2 / a0).toFloat()
-        private val a1 = (a1 / a0).toFloat()
-        private val a2 = (a2 / a0).toFloat()
-        private var z1 = 0f
-        private var z2 = 0f
-
-        fun next(x: Float): Float {
-            val y = b0 * x + z1
-            z1 = b1 * x - a1 * y + z2
-            z2 = b2 * x - a2 * y
-            return y
-        }
-
-        companion object {
-            fun highPass(hz: Double): Biquad {
-                val w = 2 * PI * hz / SAMPLE_RATE
-                val alpha = sin(w) / (2 * 0.707)
-                val c = cos(w)
-                return Biquad((1 + c) / 2, -(1 + c), (1 + c) / 2, 1 + alpha, -2 * c, 1 - alpha)
-            }
-
-            fun peak(hz: Double, gainDb: Double): Biquad {
-                val w = 2 * PI * hz / SAMPLE_RATE
-                val alpha = sin(w) / (2 * 0.8)
-                val a = 10.0.pow(gainDb / 40)
-                val c = cos(w)
-                return Biquad(1 + alpha * a, -2 * c, 1 - alpha * a, 1 + alpha / a, -2 * c, 1 - alpha / a)
-            }
-        }
     }
 }

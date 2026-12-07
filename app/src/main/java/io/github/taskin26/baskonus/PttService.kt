@@ -40,6 +40,9 @@ class PttService : Service() {
     companion object {
         private const val TAG = "PttService"
         private const val CHANNEL_ID = "connection_no_badge"
+        private const val POKE_CHANNEL_ID = "pokes"
+        private const val EMOJI_CHANNEL_ID = "emojis"
+        private const val POKE_NOTIFICATION_ID = 2
         private const val OLD_CHANNEL_ID = "connection"
         private const val NOTIFICATION_ID = 1
         private const val ACTION_STOP = "stop"
@@ -90,6 +93,16 @@ class PttService : Service() {
             NotificationChannel(CHANNEL_ID, "Bağlantı", NotificationManager.IMPORTANCE_LOW)
                 .apply { setShowBadge(false) }
         )
+        notifications.createNotificationChannel(
+            NotificationChannel(POKE_CHANNEL_ID, "Dürtmeler", NotificationManager.IMPORTANCE_HIGH).apply {
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0, 400, 150, 400, 150, 700)
+            }
+        )
+        notifications.createNotificationChannel(
+            NotificationChannel(EMOJI_CHANNEL_ID, "Emojiler", NotificationManager.IMPORTANCE_DEFAULT)
+        )
+        repository.onPoke = ::onPoke
         // Var olan kanalın rozet ayarı değiştirilemediği için eski kanal silinir
         runCatching { notifications.deleteNotificationChannel(OLD_CHANNEL_ID) }
         wakeLock = getSystemService(PowerManager::class.java)
@@ -160,6 +173,25 @@ class PttService : Service() {
         else -> "Bağlı, dinlemede"
     }
 
+    private fun onPoke(poke: Poke) {
+        // Emoji uygulama açıkken ekranda görünür; dürtme her durumda titretir
+        if (poke.emoji != null && repository.mainVisible) return
+        val open = PendingIntent.getActivity(
+            this, 2, MainActivity.openIntent(this, poke.key),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val notification = NotificationCompat.Builder(this, if (poke.emoji == null) POKE_CHANNEL_ID else EMOJI_CHANNEL_ID)
+            .setContentTitle(poke.from)
+            .setContentText(poke.emoji ?: "👉 Seni dürttü! Neredesin?")
+            .setSmallIcon(R.drawable.ic_mic)
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setPriority(if (poke.emoji == null) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
+            .build()
+        getSystemService(NotificationManager::class.java).notify(POKE_NOTIFICATION_ID, notification)
+        if (poke.emoji == null) LockScreen.bringToFront(this, poke.key)
+    }
+
     private fun notification(text: String): Notification {
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
@@ -181,6 +213,7 @@ class PttService : Service() {
 
     override fun onDestroy() {
         scope.cancel()
+        repository.onPoke = null
         unregisterReceiver(ringerReceiver)
         getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(networkCallback)
         repository.goOffline()

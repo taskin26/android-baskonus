@@ -35,6 +35,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.taskin26.baskonus.BringToFront
 import io.github.taskin26.baskonus.BuildConfig
 import io.github.taskin26.baskonus.LockScreen
+import io.github.taskin26.baskonus.RadioMode
 import io.github.taskin26.baskonus.Repository
 import io.github.taskin26.baskonus.VendorGuide
 
@@ -43,6 +44,7 @@ fun SettingsScreen(repository: Repository, onBack: () -> Unit) {
     val context = LocalContext.current
     val settings = repository.settings
     var bringToFront by remember { mutableStateOf(settings.bringToFront) }
+    var radioMode by remember { mutableStateOf(settings.radioMode) }
     var resumes by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) { // Android ayarlarından dönünce izinleri yeniden oku
         resumes++
@@ -79,12 +81,17 @@ fun SettingsScreen(repository: Repository, onBack: () -> Unit) {
         }
 
         Section("Konuşma gelince")
-        ChoiceRow("Konuşma ekranını öne getir", bringToFront) {
+        ChoiceRow("Konuşma ekranını öne getir", bringToFront, BringToFront.entries, { it.label }) {
             bringToFront = it
             settings.bringToFront = it
         }
         if (bringToFront != BringToFront.NEVER) {
             SwitchRow("Ekran kapalıysa aç", null, settings.turnScreenOn) { settings.turnScreenOn = it }
+        }
+
+        ChoiceRow("Telsiz efekti", radioMode, RadioMode.entries, { it.label }) {
+            radioMode = it
+            repository.setRadioMode(it)
         }
 
         Section("Konuşma ve durum")
@@ -149,18 +156,24 @@ private fun SwitchRow(title: String, description: String?, initial: Boolean, onC
 }
 
 @Composable
-private fun ChoiceRow(title: String, selected: BringToFront, onSelect: (BringToFront) -> Unit) {
+private fun <T> ChoiceRow(
+    title: String,
+    selected: T,
+    options: List<T>,
+    label: (T) -> String,
+    onSelect: (T) -> Unit
+) {
     var open by remember { mutableStateOf(false) }
     Box {
         ListItem(
             headlineContent = { Text(title) },
-            supportingContent = { Text(selected.label) },
+            supportingContent = { Text(label(selected)) },
             trailingContent = { Text("▾") },
             modifier = Modifier.clickable { open = true }
         )
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            BringToFront.entries.forEach {
-                DropdownMenuItem(text = { Text(it.label) }, onClick = { open = false; onSelect(it) })
+            options.forEach {
+                DropdownMenuItem(text = { Text(label(it)) }, onClick = { open = false; onSelect(it) })
             }
         }
     }

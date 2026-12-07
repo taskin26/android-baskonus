@@ -300,6 +300,41 @@ test('grup konuşması', async () => {
   for (const w of [wa, wb, wd]) w.close();
 });
 
+test('emoji, dürtme, kod adı ve haftanın gevezesi', async () => {
+  const [a, b, c] = [await user('Ali'), await user('Bora'), await user('Cem')];
+  await befriend(a, b);
+  await befriend(a, c);
+  assert.equal((await post('update_profile', { emoji: '<b>' }, a.token)).status, 400);
+  await a.api('update_profile', { emoji: '🦅' });
+  assert.equal((await b.api('state')).contacts[0].name, '🦅 Ali');
+  const { id } = await a.api('create_group', { name: 'Ekip', members: [b.id, c.id] });
+  const [wa, wb] = [await connect(a), await connect(b)];
+
+  wa.json({ type: 'emoji', kind: 'group', id, emoji: '👍🏽' });
+  const got = await wb.next('emoji');
+  assert.deepEqual([got.from, got.kind, got.id, got.emoji], ['🦅 Ali', 'group', id, '👍🏽']);
+  const [missed] = await until(async () => {
+    const m = (await c.api('state')).messages;
+    return m.length && m;
+  });
+  assert.deepEqual([missed.emoji, missed.senderName, missed.groupName], ['👍🏽', '🦅 Ali', 'Ekip']);
+  wa.json({ type: 'emoji', kind: 'group', id, emoji: 'merhaba' }); // emoji değil, yok sayılır
+
+  wa.json({ type: 'nudge', id: b.id });
+  assert.equal((await wb.next('nudge')).id, a.id);
+  assert.match((await wa.next('notice')).text, /Dürttün/);
+  wa.json({ type: 'nudge', id: b.id });
+  assert.match((await wa.next('notice')).text, /bekle/);
+  wb.json({ type: 'nudge', id: c.id });
+  await wb.next('notice'); // kişi değil
+
+  await talk(wb, 'group', id, 50);
+  const top = await until(async () => (await a.api('state')).groups[0].topTalker);
+  assert.deepEqual(top, { id: b.id, ms: 1000 });
+  wa.close();
+  wb.close();
+});
+
 test('yarıda kopan dinleyiciye kayıt kalır, hesap silinir', async () => {
   const [a, b] = [await user('Ali'), await user('Bora')];
   await befriend(a, b);

@@ -13,20 +13,25 @@ import java.io.IOException
 
 enum class Presence { ONLINE, BUSY, OFFLINE }
 enum class Relation { ACCEPTED, INCOMING, OUTGOING }
-enum class Kind { USER, GROUP }
+enum class Kind(val wire: String) { USER("user"), GROUP("group") }
 
 data class ConversationKey(val kind: Kind, val id: Int)
-data class Me(val id: Int, val name: String, val phone: String, val busy: Boolean, val email: String?)
+data class Me(val id: Int, val name: String, val phone: String, val busy: Boolean, val email: String?, val emoji: String?)
 data class Person(val id: Int, val name: String, val presence: Presence)
 data class Contact(val person: Person, val phone: String, val relation: Relation)
-data class Group(val id: Int, val name: String, val members: List<Person>)
+data class Group(val id: Int, val name: String, val members: List<Person>, val topTalker: TopTalker?)
+
+/** Haftanın gevezesi. */
+data class TopTalker(val userId: Int, val ms: Int)
 data class VoiceMessage(
     val id: Int,
     val from: ConversationKey,
     val title: String,
     val durationMs: Int,
     val createdAt: Long,
-    val heard: Boolean
+    val heard: Boolean,
+    /** Doluysa ses yerine emoji gönderilmiştir. */
+    val emoji: String?
 )
 
 data class ResetRequest(val id: Int, val name: String, val phone: String)
@@ -84,6 +89,8 @@ class Api(private val client: OkHttpClient, private val baseUrl: String) {
 private fun <T> JSONArray.map(transform: (JSONObject) -> T): List<T> =
     (0 until length()).map { transform(getJSONObject(it)) }
 
+private fun JSONObject.textOrNull(key: String) = if (isNull(key)) null else getString(key)
+
 private fun JSONObject.toPerson() = Person(
     id = getInt("id"),
     name = getString("name"),
@@ -101,7 +108,8 @@ fun parseSnapshot(json: JSONObject) = Snapshot(
             name = it.getString("name"),
             phone = it.getString("phone"),
             busy = it.getString("status") == "busy",
-            email = if (it.isNull("email")) null else it.getString("email")
+            email = it.textOrNull("email"),
+            emoji = it.textOrNull("emoji")
         )
     },
     contacts = json.getJSONArray("contacts").map {
@@ -116,7 +124,12 @@ fun parseSnapshot(json: JSONObject) = Snapshot(
         )
     },
     groups = json.getJSONArray("groups").map { group ->
-        Group(group.getInt("id"), group.getString("name"), group.getJSONArray("members").map { it.toPerson() })
+        Group(
+            id = group.getInt("id"),
+            name = group.getString("name"),
+            members = group.getJSONArray("members").map { it.toPerson() },
+            topTalker = group.optJSONObject("topTalker")?.let { TopTalker(it.getInt("id"), it.getInt("ms")) }
+        )
     },
     messages = json.getJSONArray("messages").map {
         val sender = it.getString("senderName")
@@ -128,7 +141,8 @@ fun parseSnapshot(json: JSONObject) = Snapshot(
             title = if (isGroup) "$sender • ${it.getString("groupName")}" else sender,
             durationMs = it.getInt("durationMs"),
             createdAt = it.getLong("createdAt"),
-            heard = it.getBoolean("heard")
+            heard = it.getBoolean("heard"),
+            emoji = it.textOrNull("emoji")
         )
     },
     resetRequests = json.optJSONArray("resetRequests")?.map {

@@ -1,6 +1,7 @@
 const db = require('./db');
 const realtime = require('./realtime');
 const mail = require('./mail');
+const { isEmoji, displayName } = require('./emoji');
 const {
   hashPassword, checkPassword, newToken, newInviteCode, sha256, safeEqual, normalizePhone, Limiter
 } = require('./auth');
@@ -51,7 +52,7 @@ const cleanPhone = (value) => normalizePhone(value) || fail(400, 'Telefon numara
 async function authenticate(token) {
   if (!token) return null;
   const [user] = await db.rows(
-    'SELECT id, phone, name, status, email FROM users WHERE token_hash = $1', [sha256(token)]);
+    'SELECT id, phone, name, status, email, emoji FROM users WHERE token_hash = $1', [sha256(token)]);
   return user || null;
 }
 
@@ -206,17 +207,17 @@ const open = {
 // Oturum gerektiren işlemler
 const authed = {
   async state(user) {
-    const [contacts, groups, members, messages, resets] = await Promise.all([
-      db.rows(`SELECT u.id, u.name, u.phone, u.status AS availability, c.status AS relation
+    const [contacts, groups, members, messages, resets, talkers] = await Promise.all([
+      db.rows(`SELECT u.id, u.name, u.emoji, u.phone, u.status AS availability, c.status AS relation
         FROM contacts c JOIN users u ON u.id = c.peer_id
         WHERE c.user_id = $1 AND c.status <> 'blocked' ORDER BY lower(u.name)`, [user.id]),
       db.rows(`SELECT g.id, g.name FROM groups g JOIN group_members m ON m.group_id = g.id
         WHERE m.user_id = $1 ORDER BY lower(g.name)`, [user.id]),
-      db.rows(`SELECT m.group_id, u.id, u.name, u.status AS availability
+      db.rows(`SELECT m.group_id, u.id, u.name, u.emoji, u.status AS availability
         FROM group_members m JOIN users u ON u.id = m.user_id
         WHERE m.group_id IN (SELECT group_id FROM group_members WHERE user_id = $1)
         ORDER BY lower(u.name)`, [user.id]),
-      db.rows(`SELECT m.id, m.sender_id AS "senderId", u.name AS "senderName", m.group_id AS "groupId",
+      db.rows(`SELECT m.id, m.sender_id AS "senderId", u.name, u.emoji AS "senderEmoji", m.emoji, m.group_id AS "groupId",
           g.name AS "groupName", m.duration_ms AS "durationMs", r.heard,
           (extract(epoch FROM m.created_at) * 1000)::float8 AS "createdAt"
         FROM message_recipients r JOIN messages m ON m.id = r.message_id
@@ -224,9 +225,14 @@ const authed = {
         WHERE r.user_id = $1 ORDER BY m.id DESC LIMIT 100`, [user.id]),
       user.phone !== adminPhone ? [] : db.rows(`SELECT u.id, u.name, u.phone
         FROM password_resets r JOIN users u ON u.id = r.user_id
-        WHERE r.code_hash IS NULL AND r.expires_at > now() ORDER BY r.expires_at`)
+        WHERE r.code_hash IS NULL AND r.expires_at > now() ORDER BY r.expires_at`),
+      db.rows(`SELECT DISTINCT ON (s.group_id) s.group_id, s.user_id AS id, s.ms
+        FROM talk_stats s JOIN group_members g ON g.group_id = s.group_id AND g.user_id = s.user_id
+        WHERE s.week = ${db.THIS_WEEK}
+          AND s.group_id IN (SELECT group_id FROM group_members WHERE user_id = $1)
+        ORDER BY s.group_id, s.ms DESC`, [user.id])
     ]);
-    const person = (u) => ({ id: u.id, name: u.name, presence: realtime.presence(u.id, u.availability) });
+    const person = (u) => ({ id: u.id, name: displayName(u), presence: realtime.presence(u.id, u.availability) });
     return {
       me: user,
       contacts: contacts.map((c) => ({
@@ -239,9 +245,12 @@ const authed = {
       })),
       groups: groups.map((g) => ({
         ...g,
-        members: members.filter((m) => m.group_id === g.id).map(person)
+        members: members.filter((m) => m.group_id === g.id).map(person),
+        topTalker: talkers.filter((t) => t.group_id === g.id).map(({ id, ms }) => ({ id, ms }))[0] || null
       })),
-      messages,
+      messages: messages.map(({ name, senderEmoji, ...m }) => ({
+        ...m, senderName: displayName({ name, emoji: senderEmoji })
+      })),
       resetRequests: resets
     };
   },
@@ -250,8 +259,10 @@ const authed = {
     const name = body.name === undefined ? user.name : cleanName(body.name, 'Ad');
     const status = body.status === undefined ? user.status : body.status;
     if (!['available', 'busy'].includes(status)) fail(400, 'Geçersiz durum');
-    await db.rows('UPDATE users SET name = $1, status = $2 WHERE id = $3', [name, status, user.id]);
-    realtime.updateUser(user.id, { name, status });
+    const emoji = body.emoji === undefined ? user.emoji : body.emoji || null;
+    if (emoji && !isEmoji(emoji)) fail(400, 'Geçersiz emoji');
+    await db.rows('UPDATE users SET name = $1, status = $2, emoji = $3 WHERE id = $4', [name, status, emoji, user.id]);
+    realtime.updateUser(user.id, { name, status, emoji });
     realtime.refresh([user.id, ...(await relatedUserIds(user.id))]);
   },
 

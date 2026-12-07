@@ -19,6 +19,10 @@ class AppSettings(context: Context) {
             ?: BringToFront.WHEN_LOCKED
         set(value) = prefs.edit { putString("bringToFront", value.name) }
 
+    var radioMode: RadioMode
+        get() = RadioMode.entries.find { it.name == prefs.getString("radioMode", null) } ?: RadioMode.POLICE
+        set(value) = prefs.edit { putString("radioMode", value.name) }
+
     var turnScreenOn by flag("turnScreenOn", true)
     var startOnBoot by flag("startOnBoot", true)
     var volumeKeysTalk by flag("volumeKeysTalk", true)

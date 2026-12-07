@@ -76,6 +76,7 @@ fun LockedTalkUi(repository: Repository, key: ConversationKey, onClose: () -> Un
                 snapshot?.let {
                     TalkScreen(repository, it, key, repository::startTalking, locked = true, onBack = onClose)
                 }
+                EmojiOverlay(repository)
             }
         }
     }
@@ -100,6 +101,13 @@ fun AppUi(
     val conversation = screen.substringAfter(':', "").toIntOrNull()
         ?.let { ConversationKey(Kind.valueOf(screen.substringBefore(':')), it) }
 
+    val openRequest by repository.openRequest.collectAsStateWithLifecycle()
+    LaunchedEffect(openRequest) {
+        openRequest?.let {
+            screen = "${it.kind}:${it.id}"
+            repository.requestOpen(null)
+        }
+    }
     LaunchedEffect(token) { if (token == null) screen = "home" }
     LaunchedEffect(notice) {
         notice?.let {
@@ -158,6 +166,7 @@ fun AppUi(
                         onSettings = { screen = "settings" }
                     )
                 }
+                EmojiOverlay(repository)
             }
         }
     }

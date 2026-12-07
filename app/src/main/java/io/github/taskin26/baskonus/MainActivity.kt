@@ -2,6 +2,7 @@ package io.github.taskin26.baskonus
 
 import android.Manifest
 import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioManager
@@ -19,6 +20,12 @@ import io.github.taskin26.baskonus.ui.AppUi
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+
+    companion object {
+        fun openIntent(context: Context, key: ConversationKey): Intent = Intent(context, MainActivity::class.java)
+            .putExtra("kind", key.kind.name)
+            .putExtra("id", key.id)
+    }
 
     /** Konuşma ekranı açıksa ses tuşları bas-konuş olur; diğer ekranlarda sesi ayarlar. */
     private var openConversation: ConversationKey? = null
@@ -52,6 +59,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun readInvite(intent: Intent) {
+        intent.getStringExtra("kind")?.let {
+            repository.requestOpen(ConversationKey(Kind.valueOf(it), intent.getIntExtra("id", 0)))
+        }
         if (intent.action == Intent.ACTION_VIEW) {
             Invite.codeFrom(intent.dataString)?.let(repository::setPendingInvite)
             Invite.resetCodeFrom(intent.dataString)?.let(repository::setPendingReset)

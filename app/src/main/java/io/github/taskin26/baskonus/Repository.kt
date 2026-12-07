@@ -10,10 +10,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import org.json.JSONObject
 import java.io.IOException
@@ -22,10 +24,16 @@ import kotlin.math.pow
 
 sealed interface TalkState {
     data object Idle : TalkState
-    data class Requesting(val key: ConversationKey) : TalkState
-    data class Talking(val key: ConversationKey, val live: Int, val missed: Int) : TalkState
+    data class Requesting(val key: ConversationKey, val sound: Sound? = null) : TalkState
+    data class Talking(val key: ConversationKey, val live: Int, val missed: Int, val sound: Sound? = null) : TalkState
     data class Hearing(val key: ConversationKey, val speaker: String, val title: String) : TalkState
 }
+
+/** Ekranda uçuşan emoji; aynı emoji art arda gelince de yeniden görünsün diye [id] taşır. */
+data class EmojiEvent(val id: Long, val from: String, val emoji: String)
+
+/** Karşı taraftan gelen dürtme veya emoji. */
+data class Poke(val key: ConversationKey, val from: String, val emoji: String?)
 
 /** Uygulamanın tek durum kaynağı. Tüm işlevler ana iş parçacığından çağrılır. */
 class Repository(context: Context) {
@@ -179,6 +187,11 @@ class Repository(context: Context) {
                 if (pendingStarts == 0 && talk.value is TalkState.Requesting) _talk.value = TalkState.Idle
                 show(event.getString("reason"))
             }
+            "emoji", "nudge" -> {
+                val poke = Poke(event.conversation(), event.getString("from"), event.optString("emoji").ifEmpty { null })
+                if (poke.emoji != null) showEmoji(poke.from, poke.emoji) else show("👉 ${poke.from} seni dürttü!")
+                onPoke?.invoke(poke)
+            }
             "notice" -> show(event.getString("text"))
             "talk_ended" -> {
                 show(event.getString("reason"))
@@ -192,30 +205,96 @@ class Repository(context: Context) {
                 audio.clearIncoming()
                 hearing = true
                 _talk.value = TalkState.Hearing(
-                    key = ConversationKey(
-                        if (event.getString("kind") == "group") Kind.GROUP else Kind.USER, event.getInt("id")
-                    ),
+                    key = event.conversation(),
                     speaker = event.getString("from"),
                     title = event.getString("name")
                 )
             }
             "hear_end" -> {
                 hearing = false
+                audio.endOfTalk()
                 if (talk.value is TalkState.Hearing) _talk.value = TalkState.Idle
             }
         }
     }
 
+    private fun JSONObject.conversation() =
+        ConversationKey(if (getString("kind") == "group") Kind.GROUP else Kind.USER, getInt("id"))
+
+    // --- Eğlence ---
+
+    /** Servis, uygulama ekranda değilken bildirim göstermek için dinler. */
+    var onPoke: ((Poke) -> Unit)? = null
+
+    private val _emojiEvent = MutableStateFlow<EmojiEvent?>(null)
+    val emojiEvent = _emojiEvent.asStateFlow()
+    private val _voice = MutableStateFlow(Voice.NORMAL)
+    val voice = _voice.asStateFlow()
+
+    /** Bildirimden açılması istenen sohbet. */
+    private val _openRequest = MutableStateFlow<ConversationKey?>(null)
+    val openRequest = _openRequest.asStateFlow()
+
+    fun requestOpen(key: ConversationKey?) {
+        _openRequest.value = key
+    }
+
+    fun setVoice(value: Voice) {
+        _voice.value = value
+        audio.voice = value
+    }
+
+    fun setRadioMode(mode: RadioMode) {
+        settings.radioMode = mode
+        audio.radioMode = mode
+        scope.launch { audio.playLocal(RadioEffect(mode).run { opening() + closing() }) } // Örnek duyulsun
+    }
+
+    private fun showEmoji(from: String, emoji: String) {
+        _emojiEvent.value = EmojiEvent(System.nanoTime(), from, emoji)
+    }
+
+    fun sendEmoji(key: ConversationKey, emoji: String) {
+        if (!connected.value) return show("Henüz bağlı değil")
+        socket.send("emoji", "kind" to key.kind.wire, "id" to key.id, "emoji" to emoji)
+        showEmoji("Sen", emoji)
+    }
+
+    fun nudge(key: ConversationKey) {
+        if (!connected.value) return show("Henüz bağlı değil")
+        socket.send("nudge", "id" to key.id)
+    }
+
+    /** Sesi, mikrofon yerine konuşma gibi gönderir; gönderen de duyar. */
+    private fun sendSound(sound: Sound) {
+        soundJob = launchSafely {
+            val pcm = withContext(Dispatchers.Default) { sound.render() }
+            scope.launch(currentCoroutineContext()) { audio.playLocal(pcm) }
+            val encoder = Adpcm.Encoder()
+            val started = SystemClock.elapsedRealtime()
+            for (offset in 0..pcm.size - Adpcm.SAMPLES step Adpcm.SAMPLES) {
+                onAudioCaptured(encoder.encode(pcm.copyOfRange(offset, offset + Adpcm.SAMPLES)))
+                val due = started + (offset / Adpcm.SAMPLES + 1) * 20L
+                delay(due - SystemClock.elapsedRealtime())
+            }
+            soundJob = null // stopTalking kendini iptal etmesin, yerel ses sonuna kadar çalsın
+            stopTalking()
+        }
+    }
+
+    private var soundJob: Job? = null
+
     // --- Konuşma ---
 
-    fun startTalking(key: ConversationKey) {
+    /** [sound] verilirse mikrofon yerine o ses gönderilir. */
+    fun startTalking(key: ConversationKey, sound: Sound? = null) {
         if (!connected.value) return show("Henüz bağlı değil")
         if (talk.value !is TalkState.Idle) return
         stopClip()
         if (settings.availableWhenTalking && snapshot.value?.me?.busy == true) setBusy(false)
-        _talk.value = TalkState.Requesting(key)
+        _talk.value = TalkState.Requesting(key, sound)
         pendingStarts++
-        socket.send("talk_start", "kind" to key.kind.name.lowercase(java.util.Locale.ROOT), "id" to key.id)
+        socket.send("talk_start", "kind" to key.kind.wire, "id" to key.id)
     }
 
     fun stopTalking() {
@@ -225,6 +304,9 @@ class Repository(context: Context) {
         endCapture()
         _talk.value = TalkState.Idle
         socket.send("talk_stop")
+        if (state is TalkState.Talking && state.sound == null) {
+            scope.launch { audio.playLocal(RadioEffect(settings.radioMode).closing()) }
+        }
     }
 
     private fun onGranted(live: Int, missed: Int) {
@@ -234,8 +316,9 @@ class Repository(context: Context) {
         if (pendingStarts > 0 || state !is TalkState.Requesting) return
         audio.clearIncoming()
         talking = true
-        if (audio.startCapture()) {
-            _talk.value = TalkState.Talking(state.key, live, missed)
+        if (state.sound != null || audio.startCapture()) {
+            _talk.value = TalkState.Talking(state.key, live, missed, state.sound)
+            state.sound?.let(::sendSound)
         } else {
             stopTalking()
             show("Mikrofon açılamadı")
@@ -244,6 +327,8 @@ class Repository(context: Context) {
 
     private fun endCapture() {
         talking = false
+        soundJob?.cancel()
+        soundJob = null
         audio.stopCapture()
     }
 
@@ -281,6 +366,7 @@ class Repository(context: Context) {
 
     init {
         audio.boost = boostFactor()
+        audio.radioMode = settings.radioMode
         refreshVolume()
     }
 

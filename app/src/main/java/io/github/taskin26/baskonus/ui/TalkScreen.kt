@@ -4,20 +4,23 @@ import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -48,6 +51,7 @@ import io.github.taskin26.baskonus.Relation
 import io.github.taskin26.baskonus.Repository
 import io.github.taskin26.baskonus.Snapshot
 import io.github.taskin26.baskonus.TalkState
+import io.github.taskin26.baskonus.Voice
 
 @Composable
 fun TalkScreen(
@@ -68,6 +72,8 @@ fun TalkScreen(
     val connected by repository.connected.collectAsStateWithLifecycle()
     val talk by repository.talk.collectAsStateWithLifecycle()
     var confirming by remember { mutableStateOf<String?>(null) }
+    val voice by repository.voice.collectAsStateWithLifecycle()
+    var havingFun by remember { mutableStateOf(false) }
     var addingMember by remember { mutableStateOf(false) }
 
     Column(
@@ -100,30 +106,44 @@ fun TalkScreen(
             textAlign = TextAlign.Center,
             maxLines = 3
         )
-        Spacer(Modifier.weight(1f))
+        group?.topTalker?.let { top ->
+            val name = if (top.userId == data.me.id) "Sen" else group.members.find { it.id == top.userId }?.name
+            if (name != null) Text(
+                "👑 Haftanın gevezesi: $name (${talkTime(top.ms)})",
+                style = MaterialTheme.typography.bodyMedium,
+                textAlign = TextAlign.Center
+            )
+        }
+        Spacer(Modifier.height(12.dp))
         Text(
             statusText(connected, talk, key, contact?.person?.presence),
             style = MaterialTheme.typography.titleMedium,
             textAlign = TextAlign.Center,
             minLines = 2
         )
-        Spacer(Modifier.height(24.dp))
-        PttButton(
-            talk = talk,
-            enabled = connected,
-            onPress = { onTalk(key) },
-            onRelease = repository::stopTalking
-        )
-        Spacer(Modifier.height(24.dp))
+        // Küçük ekranda düğme küçülür, diğer her şey görünür kalır
+        Box(Modifier.weight(1f).fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+            PttButton(
+                talk = talk,
+                enabled = connected,
+                onPress = { onTalk(key) },
+                onRelease = repository::stopTalking
+            )
+        }
         VolumeControl(repository)
-        Spacer(Modifier.weight(1f))
-        if (repository.settings.volumeKeysTalk) Text(
-            "Bu ekranda ses tuşlarına basılı tutarak da konuşabilirsin.",
-            style = MaterialTheme.typography.bodySmall,
-            textAlign = TextAlign.Center
-        )
+        Spacer(Modifier.height(8.dp))
+        EmojiBar(enabled = connected) { repository.sendEmoji(key, it) }
+        if (!locked) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { havingFun = true }) {
+                Text(if (voice == Voice.NORMAL) "🎉 Eğlence" else voice.label)
+            }
+            if (contact != null) {
+                OutlinedButton(enabled = connected, onClick = { repository.nudge(key) }) { Text("👉 Dürt") }
+            }
+        }
     }
 
+    if (havingFun) FunSheet(repository, key) { havingFun = false }
     if (addingMember && group != null) {
         val memberIds = group.members.map { it.id }
         PickPeopleDialog(
@@ -158,11 +178,14 @@ fun TalkScreen(
     }
 }
 
+private fun talkTime(ms: Int) = if (ms < 60_000) "${ms / 1000} sn" else "${ms / 60_000} dk"
+
 private fun statusText(connected: Boolean, talk: TalkState, key: ConversationKey, presence: Presence?) = when {
     !connected -> "Bağlanıyor..."
     talk is TalkState.Hearing && talk.key == key -> "${talk.speaker} konuşuyor"
     talk is TalkState.Hearing -> "${talk.speaker} konuşuyor (${talk.title})"
     talk is TalkState.Requesting -> "Bekle..."
+    talk is TalkState.Talking && talk.sound != null -> "${talk.sound.label} gönderiliyor"
     talk is TalkState.Talking && talk.live == 0 -> "Konuş, sesin kaydediliyor. Sonra dinleyebilecek."
     talk is TalkState.Talking && key.kind == Kind.GROUP && talk.missed > 0 ->
         "Konuş, ${talk.live} kişi dinliyor. ${talk.missed} kişi sonra dinleyebilecek."
@@ -218,7 +241,8 @@ private fun PttButton(talk: TalkState, enabled: Boolean, onPress: () -> Unit, on
     }
     Box(
         Modifier
-            .size(240.dp)
+            .sizeIn(maxWidth = 240.dp, maxHeight = 240.dp)
+            .aspectRatio(1f)
             .clip(CircleShape)
             .background(background)
             .semantics { role = Role.Button }
