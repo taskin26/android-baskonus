@@ -1,6 +1,7 @@
 package io.github.taskin26.baskonus
 
 import android.content.Context
+import android.media.AudioManager
 import androidx.core.content.edit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -15,6 +16,7 @@ import okhttp3.OkHttpClient
 import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlin.math.pow
 
 sealed interface TalkState {
     data object Idle : TalkState
@@ -25,7 +27,12 @@ sealed interface TalkState {
 
 /** Uygulamanın tek durum kaynağı. Tüm işlevler ana iş parçacığından çağrılır. */
 class Repository(context: Context) {
+    private companion object {
+        const val MAX_BOOST_STEP = 3
+    }
+
     private val prefs = context.getSharedPreferences("session", Context.MODE_PRIVATE)
+    private val audioManager = context.getSystemService(AudioManager::class.java)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val client = OkHttpClient.Builder().pingInterval(15, TimeUnit.SECONDS).build()
@@ -182,6 +189,47 @@ class Repository(context: Context) {
     private fun endCapture() {
         talking = false
         audio.stopCapture()
+    }
+
+    // --- Ses düzeyi: önce telefonun medya sesi, o bitince ek güçlendirme ---
+
+    private var boostStep = prefs.getInt("boost", 0).coerceIn(0, MAX_BOOST_STEP)
+    private val _volumePercent = MutableStateFlow(0)
+    /** 0-100 telefonun sesi, 100-200 ek güçlendirme. */
+    val volumePercent = _volumePercent.asStateFlow()
+
+    init {
+        audio.boost = boostFactor()
+        refreshVolume()
+    }
+
+    private fun boostFactor() = 2f.pow(boostStep / 2f) // Adım başına 3 dB
+
+    fun refreshVolume() {
+        val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        val base = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / max
+        _volumePercent.value = if (base == 100) 100 + boostStep * 100 / MAX_BOOST_STEP else base
+    }
+
+    fun changeVolume(up: Boolean) {
+        val stream = AudioManager.STREAM_MUSIC
+        val max = audioManager.getStreamMaxVolume(stream)
+        val current = audioManager.getStreamVolume(stream)
+        if (current == max && (if (up) boostStep < MAX_BOOST_STEP else boostStep > 0)) {
+            boostStep += if (up) 1 else -1
+            prefs.edit { putInt("boost", boostStep) }
+            audio.boost = boostFactor()
+        } else {
+            // Bazı telefonlarda 150 kademe var; her basış ~%10 değiştirsin
+            val step = (max / 10).coerceAtLeast(1)
+            val target = (if (up) current + step else current - step).coerceIn(0, max)
+            audioManager.setStreamVolume(stream, target, 0)
+            // Kulaklıkta Android yüksek ses onayı isteyebilir; penceresi görünsün
+            if (up && current < max && audioManager.getStreamVolume(stream) == current) {
+                audioManager.setStreamVolume(stream, target, AudioManager.FLAG_SHOW_UI)
+            }
+        }
+        refreshVolume()
     }
 
     // --- Kaçırılan sesler ---

@@ -13,8 +13,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -32,10 +34,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.taskin26.baskonus.ConversationKey
 import io.github.taskin26.baskonus.Kind
@@ -107,6 +111,8 @@ fun TalkScreen(
             onPress = { onTalk(key) },
             onRelease = repository::stopTalking
         )
+        Spacer(Modifier.height(24.dp))
+        VolumeControl(repository)
         Spacer(Modifier.weight(1f))
         Text(
             "Bu ekranda ses tuşlarına basılı tutarak da konuşabilirsin.",
@@ -161,6 +167,33 @@ private fun statusText(connected: Boolean, talk: TalkState, key: ConversationKey
     talk is TalkState.Talking -> "Konuş, seni duyuyor"
     presence == Presence.OFFLINE || presence == Presence.BUSY -> "Şu an dinlemiyor. Basılı tutup ses bırakabilirsin."
     else -> "Konuşmak için basılı tut"
+}
+
+@Composable
+private fun VolumeControl(repository: Repository) {
+    val percent by repository.volumePercent.collectAsStateWithLifecycle()
+    LifecycleResumeEffect(Unit) {
+        repository.refreshVolume()
+        onPauseOrDispose { }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        FilledTonalButton(
+            onClick = { repository.changeVolume(up = false) },
+            enabled = percent > 0,
+            modifier = Modifier.semantics { contentDescription = "Sesi azalt" }
+        ) { Text("−", style = MaterialTheme.typography.headlineSmall) }
+        Text(
+            "Ses %$percent",
+            style = MaterialTheme.typography.titleMedium,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.width(120.dp)
+        )
+        FilledTonalButton(
+            onClick = { repository.changeVolume(up = true) },
+            enabled = percent < 200,
+            modifier = Modifier.semantics { contentDescription = "Sesi artır" }
+        ) { Text("+", style = MaterialTheme.typography.headlineSmall) }
+    }
 }
 
 @Composable

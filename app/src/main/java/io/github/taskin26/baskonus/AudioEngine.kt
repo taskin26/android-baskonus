@@ -37,6 +37,10 @@ class AudioEngine(
         const val BUFFER_FRAMES = 10 // 200 ms, ağ dalgalanmasını gizler
     }
 
+    /** Dinlenen sese uygulanan ek güçlendirme (1 = yok). */
+    @Volatile
+    var boost = 1f
+
     private var recordJob: Job? = null
     private var playbackJob: Job? = null
     private val incoming = LinkedBlockingQueue<ByteArray>(150) // ~3 sn
@@ -46,6 +50,7 @@ class AudioEngine(
         incoming.clear()
         playbackJob = scope.launch(Dispatchers.IO) {
             var track: AudioTrack? = null
+            var leveler = Leveler()
             try {
                 while (isActive) {
                     val frame = incoming.poll(IDLE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
@@ -53,10 +58,12 @@ class AudioEngine(
                         // Konuşma bitti: tamponda kalan çalınır. Sonraki konuşmada tampon yeniden dolar.
                         track?.drainAndRelease()
                         track = null
+                        leveler = Leveler()
                         continue
                     }
                     val current = track ?: createTrack().also { track = it; it.play() }
                     val pcm = Adpcm.decode(frame)
+                    leveler.process(pcm, boost)
                     if (current.write(pcm, 0, pcm.size) < 0) {
                         current.release()
                         track = null
@@ -85,11 +92,13 @@ class AudioEngine(
     /** Kayıtlı sesi sonuna kadar çalar; coroutine iptal edilirse susar. */
     suspend fun playClip(data: ByteArray) = withContext(Dispatchers.IO) {
         val track = createTrack()
+        val leveler = Leveler()
         try {
             track.play()
             for (offset in 0..data.size - Adpcm.FRAME_BYTES step Adpcm.FRAME_BYTES) {
                 if (!isActive) break
                 val pcm = Adpcm.decode(data, offset)
+                leveler.process(pcm, boost)
                 if (track.write(pcm, 0, pcm.size) < 0) break
             }
             track.stop()
