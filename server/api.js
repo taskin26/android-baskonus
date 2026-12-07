@@ -10,6 +10,7 @@ const MAX_CONTACTS = 500;
 
 const loginFailures = new Limiter(10, 15 * 60 * 1000);
 const inviteFailures = new Limiter(100, 60 * 60 * 1000);
+const resetRequests = new Limiter(3, 60 * 60 * 1000);
 const contactAdds = new Limiter(30, 60 * 60 * 1000);
 
 class ApiError extends Error {
@@ -87,6 +88,20 @@ async function connectInvited(inviterId, userId) {
   realtime.refresh([inviterId, userId]);
 }
 
+/** Şifre yenileme isteklerini yanıtlayan kişi; ADMIN_PHONE ayarlı değilse null. */
+const adminPhone = normalizePhone(process.env.ADMIN_PHONE);
+
+/** Yenileme kodunun ait olduğu kullanıcı; geçersizse undefined. */
+async function resetTarget(code) {
+  // Yönetici kendi şifresini unutursa Render'da ADMIN_RESET_CODE tanımlayıp onu kullanır
+  const ownerCode = (process.env.ADMIN_RESET_CODE || '').trim();
+  if (adminPhone && ownerCode.length >= 12 && safeEqual(code, ownerCode)) {
+    return (await db.rows('SELECT id, phone FROM users WHERE phone = $1', [adminPhone]))[0];
+  }
+  return (await db.rows(`SELECT u.id, u.phone FROM password_resets r JOIN users u ON u.id = r.user_id
+    WHERE r.code_hash = $1 AND r.expires_at > now()`, [sha256(code)]))[0];
+}
+
 // Oturum gerektirmeyen işlemler
 const open = {
   async register(body) {
@@ -122,13 +137,39 @@ const open = {
     await db.rows('UPDATE users SET token_hash = $1 WHERE id = $2', [sha256(token), user.id]);
     realtime.kick(user.id); // Tek cihazda oturum: eski cihaz düşer
     return { token };
+  },
+
+  /** İsteği yöneticiye iletir. Numara kayıtlı olmasa da aynı cevap döner. */
+  async forgot_password(body) {
+    if (!adminPhone) fail(503, 'Şifre yenileme henüz açılmadı, uygulama yöneticisine ulaş');
+    const phone = cleanPhone(body.phone);
+    if (resetRequests.blocked(phone)) fail(429, 'Çok fazla istek gönderdin, bir saat sonra tekrar dene');
+    resetRequests.add(phone);
+    await db.rows(`INSERT INTO password_resets (user_id, expires_at)
+      SELECT id, now() + interval '1 day' FROM users WHERE phone = $1
+      ON CONFLICT (user_id) DO UPDATE SET code_hash = NULL, expires_at = EXCLUDED.expires_at`, [phone]);
+    const [admin] = await db.rows('SELECT id FROM users WHERE phone = $1', [adminPhone]);
+    if (admin) realtime.refresh([admin.id]);
+  },
+
+  async reset_password(body) {
+    const password = cleanPassword(body.password);
+    const user = await resetTarget(String(body.code || ''));
+    if (!user) fail(403, 'Bağlantının süresi dolmuş, yeniden iste');
+    const token = newToken();
+    await db.rows('UPDATE users SET password = $1, token_hash = $2 WHERE id = $3',
+      [await hashPassword(password), sha256(token), user.id]);
+    await db.rows('DELETE FROM password_resets WHERE user_id = $1', [user.id]);
+    loginFailures.hits.delete(user.phone);
+    realtime.kick(user.id);
+    return { token };
   }
 };
 
 // Oturum gerektiren işlemler
 const authed = {
   async state(user) {
-    const [contacts, groups, members, messages] = await Promise.all([
+    const [contacts, groups, members, messages, resets] = await Promise.all([
       db.rows(`SELECT u.id, u.name, u.phone, u.status AS availability, c.status AS relation
         FROM contacts c JOIN users u ON u.id = c.peer_id
         WHERE c.user_id = $1 AND c.status <> 'blocked' ORDER BY lower(u.name)`, [user.id]),
@@ -143,7 +184,10 @@ const authed = {
           (extract(epoch FROM m.created_at) * 1000)::float8 AS "createdAt"
         FROM message_recipients r JOIN messages m ON m.id = r.message_id
         JOIN users u ON u.id = m.sender_id LEFT JOIN groups g ON g.id = m.group_id
-        WHERE r.user_id = $1 ORDER BY m.id DESC LIMIT 100`, [user.id])
+        WHERE r.user_id = $1 ORDER BY m.id DESC LIMIT 100`, [user.id]),
+      user.phone !== adminPhone ? [] : db.rows(`SELECT u.id, u.name, u.phone
+        FROM password_resets r JOIN users u ON u.id = r.user_id
+        WHERE r.code_hash IS NULL AND r.expires_at > now() ORDER BY r.expires_at`)
     ]);
     const person = (u) => ({ id: u.id, name: u.name, presence: realtime.presence(u.id, u.availability) });
     return {
@@ -160,7 +204,8 @@ const authed = {
         ...g,
         members: members.filter((m) => m.group_id === g.id).map(person)
       })),
-      messages
+      messages,
+      resetRequests: resets
     };
   },
 
@@ -243,6 +288,24 @@ const authed = {
     const inviter = await inviterOf(String(body.code || ''));
     if (!inviter) fail(404, 'Davetin süresi dolmuş, yenisini iste');
     await connectInvited(inviter.id, user.id);
+  },
+
+  /** Yönetici, bekleyen isteğe 30 dakikalık tek kullanımlık kod üretir. */
+  async create_reset(user, body) {
+    if (user.phone !== adminPhone) fail(403, 'Bu işlem için yetkin yok');
+    const code = newInviteCode();
+    const [row] = await db.rows(`UPDATE password_resets r
+      SET code_hash = $1, expires_at = now() + interval '30 minutes'
+      FROM users u WHERE u.id = r.user_id AND r.user_id = $2 AND r.expires_at > now()
+      RETURNING u.phone`, [sha256(code), cleanId(body.id)]);
+    if (!row) fail(404, 'İstek bulunamadı');
+    realtime.refresh([user.id]);
+    return { code, phone: row.phone };
+  },
+
+  async dismiss_reset(user, body) {
+    if (user.phone !== adminPhone) fail(403, 'Bu işlem için yetkin yok');
+    await db.rows('DELETE FROM password_resets WHERE user_id = $1', [cleanId(body.id)]);
   },
 
   async accept_contact(user, body) {

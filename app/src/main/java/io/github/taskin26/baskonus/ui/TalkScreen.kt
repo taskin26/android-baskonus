@@ -55,6 +55,7 @@ fun TalkScreen(
     data: Snapshot,
     key: ConversationKey,
     onTalk: (ConversationKey) -> Unit,
+    locked: Boolean = false,
     onBack: () -> Unit
 ) {
     val contact = data.contacts
@@ -74,9 +75,11 @@ fun TalkScreen(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text("‹ Geri") }
+            TextButton(onClick = onBack) { Text(if (locked) "Kapat" else "‹ Geri") }
             Spacer(Modifier.weight(1f))
-            if (contact != null) {
+            if (locked) {
+                // Kilitli telefonda kişi ve grup değiştirilemesin
+            } else if (contact != null) {
                 TextButton(onClick = { confirming = "remove" }) { Text("Sil") }
                 TextButton(onClick = { confirming = "block" }) { Text("Engelle") }
             } else {

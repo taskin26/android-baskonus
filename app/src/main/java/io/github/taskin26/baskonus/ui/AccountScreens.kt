@@ -62,6 +62,7 @@ fun LoginScreen(repository: Repository) {
     var registering by rememberSaveable { mutableStateOf(true) }
     var phone by rememberSaveable { mutableStateOf("") }
     var name by rememberSaveable { mutableStateOf("") }
+    var forgot by remember { mutableStateOf(false) }
     var typedInvite by rememberSaveable { mutableStateOf("") }
     val pendingInvite by repository.pendingInvite.collectAsStateWithLifecycle()
     var password by remember { mutableStateOf("") }
@@ -133,6 +134,96 @@ fun LoginScreen(repository: Repository) {
         ) {
             Text(if (registering) "Hesabım var" else "Yeni hesap oluştur")
         }
+        if (!registering) {
+            TextButton(
+                enabled = !busy,
+                onClick = { forgot = true },
+                modifier = Modifier.align(Alignment.CenterHorizontally)
+            ) { Text("Şifremi unuttum") }
+        }
+    }
+    if (forgot) ForgotPasswordDialog(repository, phone) { forgot = false }
+}
+
+@Composable
+private fun ForgotPasswordDialog(repository: Repository, initialPhone: String, onClose: () -> Unit) {
+    var phone by rememberSaveable { mutableStateOf(initialPhone) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var sent by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(if (sent) "İsteğin iletildi" else "Şifremi unuttum") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (sent) {
+                    Text(
+                        "Numaran kayıtlıysa uygulama yöneticisi sana SMS veya WhatsApp ile bir bağlantı gönderecek. " +
+                            "Bağlantıyı açıp yeni şifreni belirle."
+                    )
+                } else {
+                    Text("Kayıtlı telefon numaranı yaz.")
+                    Field("Telefon numaran", phone, { phone = it }, KeyboardType.Phone)
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !busy && (sent || phone.isNotBlank()),
+                onClick = {
+                    if (sent) return@TextButton onClose()
+                    busy = true
+                    scope.launch {
+                        error = repository.forgotPassword(phone)
+                        sent = error == null
+                        busy = false
+                    }
+                }
+            ) { Text(if (sent) "Tamam" else if (busy) "Gönderiliyor..." else "Bağlantı iste") }
+        },
+        dismissButton = { if (!sent) TextButton(onClick = onClose) { Text("Vazgeç") } }
+    )
+}
+
+@Composable
+fun ResetPasswordScreen(repository: Repository, code: String) {
+    var password by remember { mutableStateOf("") }
+    var again by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)
+    ) {
+        Text("Yeni şifre belirle", style = MaterialTheme.typography.headlineMedium)
+        Field("Yeni şifre (en az 8 karakter)", password, { password = it }, KeyboardType.Password)
+        Field("Yeni şifre tekrar", again, { again = it }, KeyboardType.Password)
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        Button(
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth().height(52.dp),
+            onClick = {
+                if (password != again) {
+                    error = "Şifreler aynı değil"
+                } else {
+                    busy = true
+                    scope.launch {
+                        error = repository.signIn("reset_password", "code" to code, "password" to password)
+                        busy = false
+                    }
+                }
+            }
+        ) { Text(if (busy) "Kaydediliyor..." else "Kaydet ve giriş yap") }
+        TextButton(
+            onClick = { repository.setPendingReset(null) },
+            modifier = Modifier.align(Alignment.CenterHorizontally)
+        ) { Text("Vazgeç") }
     }
 }
 
@@ -181,6 +272,7 @@ fun ProfileScreen(repository: Repository, me: Me, onBack: () -> Unit) {
                 onCheckedChange = { repository.action("update_profile", "status" to if (it) "busy" else "available") }
             )
         }
+        LockScreenSettings(repository)
         Spacer(Modifier.height(8.dp))
         OutlinedButton(onClick = repository::logout, modifier = Modifier.fillMaxWidth()) { Text("Çıkış yap") }
         TextButton(onClick = { deleting = true }, modifier = Modifier.fillMaxWidth()) {

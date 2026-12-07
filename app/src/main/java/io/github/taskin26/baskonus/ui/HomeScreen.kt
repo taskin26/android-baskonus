@@ -51,6 +51,7 @@ import io.github.taskin26.baskonus.Kind
 import io.github.taskin26.baskonus.Presence
 import io.github.taskin26.baskonus.Relation
 import io.github.taskin26.baskonus.Repository
+import io.github.taskin26.baskonus.ResetRequest
 import io.github.taskin26.baskonus.Snapshot
 import io.github.taskin26.baskonus.TalkState
 import kotlinx.coroutines.launch
@@ -95,6 +96,8 @@ fun HomeScreen(
             TextButton(onClick = onProfile) { Text("Profilim") }
         }
         newVersion?.let { UpdateBanner(it) }
+        LockScreenTip(repository, onProfile)
+        data.resetRequests.firstOrNull()?.let { ResetRequestCard(repository, it) }
         (talk as? TalkState.Hearing)?.let { hearing ->
             Button(
                 onClick = { onOpen(hearing.key) },
@@ -134,6 +137,29 @@ private fun UpdateBanner(version: String) {
                 val intent = Intent(Intent.ACTION_VIEW, "${BuildConfig.SERVER_URL}/bas-konus.apk".toUri())
                 runCatching { context.startActivity(intent) }
             }) { Text("İndir") }
+        }
+    }
+}
+
+/** Yöneticiye: şifresini unutan kişiye bağlantıyı gönder. */
+@Composable
+private fun ResetRequestCard(repository: Repository, request: ResetRequest) {
+    val context = LocalContext.current
+    val send = { sms: Boolean ->
+        repository.createReset(request.id) { code, phone -> Invite.sendReset(context, code, phone, sms) }
+    }
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+    ) {
+        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)) {
+            Text("${request.name} şifresini unuttu", style = MaterialTheme.typography.titleMedium)
+            Text("${request.phone} • Yenileme bağlantısını gönder", style = MaterialTheme.typography.bodySmall)
+            Row {
+                TextButton(onClick = { send(true) }) { Text("SMS") }
+                TextButton(onClick = { send(false) }) { Text("WhatsApp") }
+                TextButton(onClick = { repository.action("dismiss_reset", "id" to request.id) }) { Text("Yok say") }
+            }
         }
     }
 }

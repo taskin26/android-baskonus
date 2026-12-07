@@ -54,6 +54,7 @@ class MainActivity : ComponentActivity() {
     private fun readInvite(intent: Intent) {
         if (intent.action == Intent.ACTION_VIEW) {
             Invite.codeFrom(intent.dataString)?.let(repository::setPendingInvite)
+            Invite.resetCodeFrom(intent.dataString)?.let(repository::setPendingReset)
         }
     }
 

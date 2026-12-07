@@ -6,7 +6,29 @@ import android.content.Intent
 import android.net.Uri
 import androidx.core.net.toUri
 
+/** Davet ve şifre yenileme bağlantıları. */
 object Invite {
+    private val RESET_LINK = Regex("sifre/([A-Za-z0-9-]{4,64})")
+
+    fun resetCodeFrom(text: String?): String? = text?.let { RESET_LINK.find(it)?.groupValues?.get(1) }
+
+    private fun resetMessage(code: String) =
+        "Bas Konuş şifreni yenilemek için 30 dakika içinde bu bağlantıyı aç, kimseyle paylaşma:\n" +
+            "${BuildConfig.SERVER_URL}/sifre/$code"
+
+    /** Yenileme bağlantısını bu telefonun SMS uygulamasında veya WhatsApp'ta hazır mesaj olarak açar. */
+    fun sendReset(context: Context, code: String, phone: String, sms: Boolean) {
+        val intent = if (sms) {
+            Intent(Intent.ACTION_SENDTO, "smsto:$phone".toUri()).putExtra("sms_body", resetMessage(code))
+        } else {
+            Intent(Intent.ACTION_VIEW, whatsAppUri(phone, resetMessage(code)))
+        }
+        context.tryStart(intent)
+    }
+
+    private fun whatsAppUri(phone: String, text: String) =
+        "https://wa.me/${phone.removePrefix("+")}?text=${Uri.encode(text)}".toUri()
+
     private val LINK = Regex("davet/([A-Za-z0-9-]{4,64})")
 
     /** baskonus://davet/KOD veya https://.../davet/KOD içinden kodu çıkarır. */
@@ -23,8 +45,7 @@ object Invite {
     /** WhatsApp'ı hazır mesajla açar. [phone] verilirse doğrudan o kişinin sohbetini açar. */
     fun share(context: Context, code: String, phone: String?) {
         if (phone != null) {
-            val uri = "https://wa.me/${phone.removePrefix("+")}?text=${Uri.encode(message(code))}".toUri()
-            if (context.tryStart(Intent(Intent.ACTION_VIEW, uri))) return
+            if (context.tryStart(Intent(Intent.ACTION_VIEW, whatsAppUri(phone, message(code))))) return
         }
         val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, message(code))
         if (!context.tryStart(Intent(send).setPackage("com.whatsapp"))) {

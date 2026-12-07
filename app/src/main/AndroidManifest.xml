@@ -10,6 +10,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- Ekran kilitliyken konuşma gelince konuşma ekranını açmak için -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+
     <uses-feature android:name="android.hardware.microphone" />
 
     <application
@@ -26,6 +29,16 @@
             android:foregroundServiceType="microphone|mediaPlayback" />
 
         <activity
+            android:name=".IncomingActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:screenOrientation="portrait"
+            android:showWhenLocked="true"
+            android:taskAffinity=""
+            android:turnScreenOn="true" />
+
+        <activity
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
@@ -39,7 +52,9 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="baskonus" android:host="davet" />
+                <data android:scheme="baskonus" />
+                <data android:host="davet" />
+                <data android:host="sifre" />
             </intent-filter>
         </activity>
     </application>

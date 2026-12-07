@@ -28,6 +28,12 @@ CREATE TABLE IF NOT EXISTS invites (
   expires_at TIMESTAMPTZ NOT NULL DEFAULT now() + interval '7 days'
 );
 CREATE INDEX IF NOT EXISTS invites_user ON invites (user_id);
+-- code_hash boşsa yönetici bağlantıyı henüz göndermemiştir
+CREATE TABLE IF NOT EXISTS password_resets (
+  user_id INT PRIMARY KEY REFERENCES users ON DELETE CASCADE,
+  code_hash TEXT UNIQUE,
+  expires_at TIMESTAMPTZ NOT NULL
+);
 CREATE TABLE IF NOT EXISTS groups (
   id SERIAL PRIMARY KEY,
   name TEXT NOT NULL
@@ -78,6 +84,7 @@ async function transaction(fn) {
 /** Süresi dolan ve alıcısı kalmayan ses kayıtlarını siler. */
 async function cleanup() {
   await pool.query('DELETE FROM invites WHERE expires_at < now()');
+  await pool.query('DELETE FROM password_resets WHERE expires_at < now()');
   await pool.query(`DELETE FROM messages m WHERE created_at < now() - interval '7 days'
     OR NOT EXISTS (SELECT 1 FROM message_recipients r WHERE r.message_id = m.id)`);
 }

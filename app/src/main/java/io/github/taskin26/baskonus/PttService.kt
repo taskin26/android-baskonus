@@ -79,6 +79,9 @@ class PttService : Service() {
             repository.token.collect { if (it == null) stopSelf() }
         }
         scope.launch {
+            repository.talk.collect { if (it is TalkState.Hearing) LockScreen.openIfLocked(this@PttService, it.key) }
+        }
+        scope.launch {
             combine(repository.connected, repository.talk) { c, t -> statusText(c, t) }.distinctUntilChanged().collect {
                 getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(it))
             }

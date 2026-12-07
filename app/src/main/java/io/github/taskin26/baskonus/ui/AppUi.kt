@@ -63,6 +63,25 @@ private val DarkColors = darkColorScheme(
 val TalkingRed = Color(0xFFC62828)
 
 @Composable
+private fun AppTheme(content: @Composable () -> Unit) =
+    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors, content = content)
+
+/** Kilit ekranının üstünde gösterilen konuşma ekranı. */
+@Composable
+fun LockedTalkUi(repository: Repository, key: ConversationKey, onClose: () -> Unit) {
+    val snapshot by repository.snapshot.collectAsStateWithLifecycle()
+    AppTheme {
+        Scaffold { padding ->
+            Box(Modifier.fillMaxSize().padding(padding)) {
+                snapshot?.let {
+                    TalkScreen(repository, it, key, repository::startTalking, locked = true, onBack = onClose)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun AppUi(
     repository: Repository,
     onConversationChanged: (ConversationKey?) -> Unit,
@@ -71,6 +90,7 @@ fun AppUi(
     val token by repository.token.collectAsStateWithLifecycle()
     val snapshot by repository.snapshot.collectAsStateWithLifecycle()
     val pendingInvite by repository.pendingInvite.collectAsStateWithLifecycle()
+    val pendingReset by repository.pendingReset.collectAsStateWithLifecycle()
     val notice by repository.notice.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
 
@@ -93,7 +113,7 @@ fun AppUi(
     }
     BackHandler(enabled = screen != "home") { screen = "home" }
 
-    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors) {
+    AppTheme {
         // Bir web sayfası kullanıcıdan habersiz kişi ekletemesin diye onay istenir
         pendingInvite?.takeIf { token != null }?.let { code ->
             AlertDialog(
@@ -121,6 +141,7 @@ fun AppUi(
             ) {
                 val data = snapshot
                 when {
+                    token == null && pendingReset != null -> ResetPasswordScreen(repository, pendingReset!!)
                     token == null -> LoginScreen(repository)
                     data == null -> LoadingScreen()
                     screen == "profile" -> ProfileScreen(repository, data.me) { screen = "home" }

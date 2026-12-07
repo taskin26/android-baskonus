@@ -12,15 +12,21 @@ const steps = (code) => `  <p>Telsiz gibi konuşmaya davet edildin. Uygulama And
   });
 </script>`;
 
-/** Geçersiz davette [code] null olur. Değilse yalnızca harf, rakam ve tire içerir (yol deseni index.js içinde denetlenir). */
-module.exports = (code) => `<!DOCTYPE html>
+const expired = '  <p>Bu davetin süresi dolmuş veya bağlantı yanlış. Seni davet eden kişiden yeni bir bağlantı iste.</p>';
+
+const reset = (code) => `  <p>Yeni şifreni uygulamada belirle. Bağlantı 30 dakika geçerlidir, kimseyle paylaşma.</p>
+  <a class="main" href="intent://sifre/${code}#Intent;scheme=baskonus;package=io.github.taskin26.baskonus;end">Yeni şifre belirle</a>
+  <h2>Uygulama telefonunda yoksa</h2>
+  <a class="second" href="/bas-konus.apk">Önce indir ve kur</a>`;
+
+const page = (title, description, content) => `<!DOCTYPE html>
 <html lang="tr">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta property="og:title" content="Bas Konuş daveti">
-<meta property="og:description" content="Telsiz gibi konuşmak için uygulamayı indir.">
-<title>Bas Konuş daveti</title>
+<meta property="og:title" content="${title}">
+<meta property="og:description" content="${description}">
+<title>${title}</title>
 <style>
   :root { color-scheme: light dark; }
   body { margin: 0; padding: 32px 24px; font: 18px/1.5 system-ui, sans-serif; background: #f6faf8; color: #10201c; }
@@ -42,8 +48,16 @@ module.exports = (code) => `<!DOCTYPE html>
 <body>
 <main>
   <h1>Bas Konuş</h1>
-${code ? steps(code) : '  <p>Bu davetin süresi dolmuş veya bağlantı yanlış. Seni davet eden kişiden yeni bir bağlantı iste.</p>'}
+${content}
 </main>
 </body>
 </html>
 `;
+
+// Kodlar yalnızca harf, rakam ve tire içerir (yol deseni index.js içinde denetlenir)
+module.exports = {
+  /** Davet geçersizse [code] null olur. */
+  invitePage: (code) => page('Bas Konuş daveti', 'Telsiz gibi konuşmak için uygulamayı indir.',
+    code ? steps(code) : expired),
+  resetPage: (code) => page('Bas Konuş şifre yenileme', 'Yeni şifreni belirle.', reset(code))
+};

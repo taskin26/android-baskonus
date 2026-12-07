@@ -29,11 +29,15 @@ data class VoiceMessage(
     val heard: Boolean
 )
 
+data class ResetRequest(val id: Int, val name: String, val phone: String)
+
 data class Snapshot(
     val me: Me,
     val contacts: List<Contact>,
     val groups: List<Group>,
-    val messages: List<VoiceMessage>
+    val messages: List<VoiceMessage>,
+    /** Yalnızca yöneticide dolu: şifresini unutanlar. */
+    val resetRequests: List<ResetRequest>
 )
 
 class ApiException(val code: Int, message: String) : IOException(message)
@@ -120,5 +124,8 @@ fun parseSnapshot(json: JSONObject) = Snapshot(
             createdAt = it.getLong("createdAt"),
             heard = it.getBoolean("heard")
         )
-    }
+    },
+    resetRequests = json.optJSONArray("resetRequests")?.map {
+        ResetRequest(it.getInt("id"), it.getString("name"), it.getString("phone"))
+    }.orEmpty()
 )

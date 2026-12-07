@@ -9,13 +9,14 @@ const { normalizePhone } = require('./auth');
 
 const PORT = 18099;
 const INVITE = 'test-davet';
+const ADMIN = `0${5900000000 + Math.floor(Math.random() * 9e7)}`;
 const FRAME = Buffer.alloc(164, 7);
 let proc;
 let nextPhone = 5000000000 + Math.floor(Math.random() * 9e8);
 
 test.before(async () => {
   proc = spawn(process.execPath, [`${__dirname}/index.js`], {
-    env: { ...process.env, PORT, INVITE_CODE: INVITE, APK_BASE_URL: 'http://127.0.0.1:9/yok' }, stdio: ['ignore', 'pipe', 'inherit']
+    env: { ...process.env, PORT, INVITE_CODE: INVITE, ADMIN_PHONE: ADMIN, ADMIN_RESET_CODE: 'yonetici-kodu-1', APK_BASE_URL: 'http://127.0.0.1:9/yok' }, stdio: ['ignore', 'pipe', 'inherit']
   });
   await once(proc.stdout, 'data');
 });
@@ -29,8 +30,7 @@ async function post(method, body = {}, token = '') {
   return { status: res.status, body: binary ? Buffer.from(await res.arrayBuffer()) : await res.json() };
 }
 
-async function user(name) {
-  const phone = `0${nextPhone++}`;
+async function user(name, phone = `0${nextPhone++}`) {
   const { status, body } = await post('register', { invite: INVITE, phone, name, password: 'sifre1234' });
   assert.equal(status, 200);
   const u = { name, phone, token: body.token };
@@ -162,6 +162,30 @@ test('kişisel davet', async () => {
   assert.doesNotMatch(await expired.text(), /bas-konus\.apk|intent:/);
   assert.equal((await fetch(`http://127.0.0.1:${PORT}/davet/${INVITE}`)).status, 200);
   assert.equal((await fetch(`http://127.0.0.1:${PORT}/davet/%22%3E%3Cscript%3E`)).status, 404);
+});
+
+test('şifre yenileme', async () => {
+  const [admin, a, b] = [await user('Yönetici', ADMIN), await user('Ali'), await user('Bora')];
+  const password = 'yenisifre1';
+  assert.equal((await post('forgot_password', { phone: a.phone })).status, 200);
+  assert.equal((await post('forgot_password', { phone: '05990000002' })).status, 200); // kayıtsız: aynı cevap
+  assert.equal((await b.api('state')).resetRequests.length, 0);
+  assert.equal((await post('create_reset', { id: a.id }, b.token)).status, 403);
+  assert.equal((await post('create_reset', { id: b.id }, admin.token)).status, 404); // istek yoksa kod yok
+  const request = (await admin.api('state')).resetRequests.find((r) => r.id === a.id);
+  assert.equal(request.name, 'Ali');
+
+  const { code } = await admin.api('create_reset', { id: a.id });
+  assert.match(await (await fetch(`http://127.0.0.1:${PORT}/sifre/${code}`)).text(), new RegExp(`intent://sifre/${code}#`));
+  assert.equal((await post('reset_password', { code: '', password })).status, 403);
+  assert.equal((await post('reset_password', { code, password })).status, 200);
+  assert.equal((await post('reset_password', { code, password })).status, 403); // tek kullanımlık
+  assert.equal((await post('state', {}, a.token)).status, 401); // eski oturum kapandı
+  assert.equal((await post('login', { phone: a.phone, password: 'sifre1234' })).status, 401);
+  assert.equal((await post('login', { phone: a.phone, password })).status, 200);
+
+  assert.equal((await post('reset_password', { code: 'yonetici-kodu-1', password })).status, 200);
+  assert.equal((await post('login', { phone: ADMIN, password })).status, 200);
 });
 
 test('birebir canlı konuşma ve izinler', async () => {

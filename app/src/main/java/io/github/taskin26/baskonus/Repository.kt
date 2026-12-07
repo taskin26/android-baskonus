@@ -77,6 +77,20 @@ class Repository(context: Context) {
     private val _pendingInvite = MutableStateFlow<String?>(null)
     val pendingInvite = _pendingInvite.asStateFlow()
 
+    /** Şifre yenileme bağlantısından gelen kod. */
+    private val _pendingReset = MutableStateFlow<String?>(null)
+    val pendingReset = _pendingReset.asStateFlow()
+
+    /** Ekran kilitliyken gelen konuşma ekranı açsın mı? */
+    var openWhenLocked: Boolean
+        get() = prefs.getBoolean("openWhenLocked", true)
+        set(value) = prefs.edit { putBoolean("openWhenLocked", value) }
+
+    /** Ana ekrandaki kilit ekranı önerisi kapatıldı mı? */
+    var lockTipDismissed: Boolean
+        get() = prefs.getBoolean("lockTipDismissed", false)
+        set(value) = prefs.edit { putBoolean("lockTipDismissed", value) }
+
     // Ses iş parçacıkları okur
     @Volatile private var talking = false
     @Volatile private var hearing = false
@@ -292,6 +306,7 @@ class Repository(context: Context) {
         val newToken = api.call(method, null, *params).getString("token")
         prefs.edit { putString("token", newToken) }
         _pendingInvite.value = null
+        _pendingReset.value = null
         _token.value = newToken
         null
     } catch (e: IOException) {
@@ -322,6 +337,26 @@ class Repository(context: Context) {
 
     fun offerClipboardInvite(code: String) {
         if (code != rejectedInvite) _pendingInvite.value = code
+    }
+
+    fun setPendingReset(code: String?) {
+        if (code != null && token.value != null) return show("Zaten giriş yapmışsın")
+        _pendingReset.value = code
+    }
+
+    /** Başarılıysa null, değilse hata metni döner. */
+    suspend fun forgotPassword(phone: String): String? = try {
+        api.call("forgot_password", null, "phone" to phone)
+        null
+    } catch (e: IOException) {
+        e.userMessage()
+    }
+
+    fun createReset(id: Int, onReady: (code: String, phone: String) -> Unit) {
+        launchSafely {
+            val reset = api.call("create_reset", token.value, "id" to id)
+            onReady(reset.getString("code"), reset.getString("phone"))
+        }
     }
 
     /** Davet kodunu alıp [onReady] ile paylaşıma verir. */

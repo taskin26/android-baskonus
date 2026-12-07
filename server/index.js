@@ -2,7 +2,7 @@ const http = require('node:http');
 const db = require('./db');
 const api = require('./api');
 const realtime = require('./realtime');
-const invitePage = require('./invite-page');
+const { invitePage, resetPage } = require('./pages');
 const latestApk = require('./apk');
 
 const PORT = process.env.PORT || 8080;
@@ -42,20 +42,21 @@ function reply(res, status, body) {
 
 const server = http.createServer(async (req, res) => {
   try {
+    const link = /^\/(davet|sifre)\/([A-Za-z0-9-]{1,64})(?:\?.*)?$/.exec(req.url);
     const match = /^\/api\/([a-z_]+)$/.exec(req.url);
     if (req.method === 'POST' && match) {
       const token = /^Bearer (.+)$/.exec(req.headers.authorization || '')?.[1];
       reply(res, 200, await api.call(match[1], token, await readJson(req)));
-    } else if (/^\/davet\/[A-Za-z0-9-]{1,64}$/.test(req.url.split('?')[0])) {
-      const code = req.url.split('?')[0].slice('/davet/'.length);
-      const valid = await api.isValidInvite(code);
+    } else if (link) {
+      const [, kind, code] = link;
+      const valid = kind === 'sifre' || await api.isValidInvite(code);
       res.writeHead(valid ? 200 : 404, {
         'Content-Type': 'text/html; charset=utf-8',
         'Cache-Control': 'no-store',
         'Referrer-Policy': 'no-referrer',
         'X-Robots-Tag': 'noindex'
       });
-      res.end(invitePage(valid ? code : null));
+      res.end(kind === 'sifre' ? resetPage(code) : invitePage(valid ? code : null));
     } else if (req.url === '/bas-konus.apk') {
       const { apk, version } = await latestApk();
       res.writeHead(200, {
