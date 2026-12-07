@@ -15,7 +15,7 @@ let nextPhone = 5000000000 + Math.floor(Math.random() * 9e8);
 
 test.before(async () => {
   proc = spawn(process.execPath, [`${__dirname}/index.js`], {
-    env: { ...process.env, PORT, INVITE_CODE: INVITE }, stdio: ['ignore', 'pipe', 'inherit']
+    env: { ...process.env, PORT, INVITE_CODE: INVITE, APK_URL: 'http://127.0.0.1:9/yok' }, stdio: ['ignore', 'pipe', 'inherit']
   });
   await once(proc.stdout, 'data');
 });
@@ -152,6 +152,8 @@ test('kişisel davet', async () => {
 
   const page = await fetch(`http://127.0.0.1:${PORT}/davet/${invite.code}`);
   assert.match(await page.text(), new RegExp(`intent://davet/${invite.code}#`));
+  const apk = await fetch(`http://127.0.0.1:${PORT}/bas-konus.apk`); // GitHub yoksa yerel kopya
+  assert.equal(Buffer.from(await apk.arrayBuffer()).toString('latin1', 0, 2), 'PK');
   const expired = await fetch(`http://127.0.0.1:${PORT}/davet/deneme`);
   assert.equal(expired.status, 404);
   assert.doesNotMatch(await expired.text(), /bas-konus\.apk|intent:/);

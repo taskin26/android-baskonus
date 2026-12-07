@@ -1,14 +1,12 @@
 const http = require('node:http');
-const path = require('node:path');
-const fs = require('node:fs');
 const db = require('./db');
 const api = require('./api');
 const realtime = require('./realtime');
 const invitePage = require('./invite-page');
+const latestApk = require('./apk');
 
 const PORT = process.env.PORT || 8080;
 const MAX_BODY_BYTES = 16 * 1024;
-const APK = path.join(__dirname, 'public', 'bas-konus.apk');
 
 for (const name of ['DATABASE_URL', 'INVITE_CODE']) {
   if (!process.env[name]?.trim()) {
@@ -58,14 +56,15 @@ const server = http.createServer(async (req, res) => {
         'X-Robots-Tag': 'noindex'
       });
       res.end(invitePage(valid ? code : null));
-    } else if (req.url === '/bas-konus.apk' && fs.existsSync(APK)) {
+    } else if (req.url === '/bas-konus.apk') {
+      const apk = await latestApk();
       res.writeHead(200, {
         'Content-Type': 'application/vnd.android.package-archive',
         'Content-Disposition': 'attachment; filename="Bas-Konus.apk"',
-        'Content-Length': fs.statSync(APK).size,
+        'Content-Length': apk.length,
         'Cache-Control': 'no-cache'
       });
-      fs.createReadStream(APK).pipe(res);
+      res.end(apk);
     } else if (req.url === '/') {
       res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('Bas Konuş sunucusu çalışıyor\n');
