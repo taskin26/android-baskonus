@@ -57,6 +57,10 @@ class Repository(context: Context) {
     private val _notice = MutableStateFlow<String?>(null)
     val notice = _notice.asStateFlow()
 
+    /** Bağlantıdan veya panodan gelen, henüz kullanılmamış davet kodu. */
+    private val _pendingInvite = MutableStateFlow<String?>(null)
+    val pendingInvite = _pendingInvite.asStateFlow()
+
     // Ses iş parçacıkları okur
     @Volatile private var talking = false
     @Volatile private var hearing = false
@@ -216,6 +220,7 @@ class Repository(context: Context) {
     suspend fun signIn(method: String, vararg params: Pair<String, Any?>): String? = try {
         val newToken = api.call(method, null, *params).getString("token")
         prefs.edit { putString("token", newToken) }
+        _pendingInvite.value = null
         _token.value = newToken
         null
     } catch (e: IOException) {
@@ -230,6 +235,18 @@ class Repository(context: Context) {
     } catch (e: IOException) {
         if (e is ApiException && e.code == 401) clearSession(e.message)
         e.userMessage()
+    }
+
+    fun setPendingInvite(code: String?) {
+        _pendingInvite.value = code
+    }
+
+    /** Davet kodunu alıp [onReady] ile paylaşıma verir. */
+    fun createInvite(phone: String?, onReady: (code: String, phone: String?) -> Unit) {
+        launchSafely {
+            val invite = api.call("create_invite", token.value, "phone" to phone)
+            onReady(invite.getString("code"), if (invite.isNull("phone")) null else invite.getString("phone"))
+        }
     }
 
     fun action(method: String, vararg params: Pair<String, Any?>) {

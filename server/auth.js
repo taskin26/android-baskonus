@@ -14,6 +14,9 @@ async function checkPassword(password, stored) {
 }
 
 const newToken = () => crypto.randomBytes(32).toString('base64url');
+const INVITE_CHARS = 'abcdefghjkmnpqrstuvwxyz23456789';
+const newInviteCode = () =>
+  Array.from({ length: 14 }, () => INVITE_CHARS[crypto.randomInt(INVITE_CHARS.length)]).join('');
 const sha256 = (text) => crypto.createHash('sha256').update(text).digest('hex');
 const safeEqual = (a, b) => crypto.timingSafeEqual(Buffer.from(sha256(a)), Buffer.from(sha256(b)));
 
@@ -52,4 +55,4 @@ class Limiter {
   }
 }
 
-module.exports = { hashPassword, checkPassword, newToken, sha256, safeEqual, normalizePhone, Limiter };
+module.exports = { hashPassword, checkPassword, newToken, newInviteCode, sha256, safeEqual, normalizePhone, Limiter };

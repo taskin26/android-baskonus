@@ -3,6 +3,7 @@ name: Test et ve APK derle
 on:
   push:
     branches: [main]
+    paths-ignore: ["server/public/**"]
   workflow_dispatch:
 
 permissions:

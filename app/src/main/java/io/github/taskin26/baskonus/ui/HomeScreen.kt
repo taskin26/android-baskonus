@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.taskin26.baskonus.Contact
 import io.github.taskin26.baskonus.ConversationKey
+import io.github.taskin26.baskonus.Invite
 import io.github.taskin26.baskonus.Kind
 import io.github.taskin26.baskonus.Presence
 import io.github.taskin26.baskonus.Relation
@@ -110,6 +111,7 @@ fun HomeScreen(
 
 @Composable
 private fun ContactsTab(repository: Repository, data: Snapshot, onOpen: (ConversationKey) -> Unit) {
+    val context = LocalContext.current
     var adding by remember { mutableStateOf(false) }
     val sorted = data.contacts.sortedBy {
         when (it.relation) {
@@ -119,11 +121,18 @@ private fun ContactsTab(repository: Repository, data: Snapshot, onOpen: (Convers
         }
     }
     Column(Modifier.fillMaxSize()) {
-        Button(onClick = { adding = true }, modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-            Text("Kişi ekle")
+        Row(
+            Modifier.fillMaxWidth().padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Button(
+                onClick = { repository.createInvite(null) { code, _ -> Invite.share(context, code, null) } },
+                modifier = Modifier.weight(1f)
+            ) { Text("Davet et") }
+            OutlinedButton(onClick = { adding = true }, modifier = Modifier.weight(1f)) { Text("Kişi ekle") }
         }
         if (sorted.isEmpty()) {
-            Centered("Henüz kimse yok. Rehberinden bir kişi ekle; kabul edince konuşmaya başlayın.")
+            Centered("Henüz kimse yok. Davet et'e bas, WhatsApp'tan gönder; arkadaşın kayıt olunca burada görünür.")
         } else {
             LazyColumn {
                 items(sorted, key = { it.person.id }) { ContactRow(repository, it, onOpen) }
@@ -201,11 +210,13 @@ private fun AddContactDialog(repository: Repository, onClose: () -> Unit) {
                 Field("Telefon numarası", phone, { phone = it; error = null; notFound = false }, KeyboardType.Phone)
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 if (notFound) {
-                    TextButton(onClick = {
-                        val text = "Seninle Bas Konuş'ta konuşmak istiyorum. Uygulamayı ve davet kodunu benden iste."
-                        val share = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
-                        context.startActivity(Intent.createChooser(share, "Davet et"))
-                    }) { Text("Davet et") }
+                    Button(
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            repository.createInvite(phone) { code, number -> Invite.share(context, code, number) }
+                            onClose()
+                        }
+                    ) { Text("WhatsApp'tan davet et") }
                 }
             }
         },

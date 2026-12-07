@@ -1,10 +1,14 @@
 const http = require('node:http');
+const path = require('node:path');
+const fs = require('node:fs');
 const db = require('./db');
 const api = require('./api');
 const realtime = require('./realtime');
+const invitePage = require('./invite-page');
 
 const PORT = process.env.PORT || 8080;
 const MAX_BODY_BYTES = 16 * 1024;
+const APK = path.join(__dirname, 'public', 'bas-konus.apk');
 
 for (const name of ['DATABASE_URL', 'INVITE_CODE']) {
   if (!process.env[name]?.trim()) {
@@ -44,6 +48,22 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && match) {
       const token = /^Bearer (.+)$/.exec(req.headers.authorization || '')?.[1];
       reply(res, 200, await api.call(match[1], token, await readJson(req)));
+    } else if (/^\/davet\/[A-Za-z0-9-]{1,64}$/.test(req.url.split('?')[0])) {
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'Referrer-Policy': 'no-referrer',
+        'X-Robots-Tag': 'noindex'
+      });
+      res.end(invitePage(req.url.split('?')[0].slice('/davet/'.length)));
+    } else if (req.url === '/bas-konus.apk' && fs.existsSync(APK)) {
+      res.writeHead(200, {
+        'Content-Type': 'application/vnd.android.package-archive',
+        'Content-Disposition': 'attachment; filename="Bas-Konus.apk"',
+        'Content-Length': fs.statSync(APK).size,
+        'Cache-Control': 'no-cache'
+      });
+      fs.createReadStream(APK).pipe(res);
     } else if (req.url === '/') {
       res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('Bas Konuş sunucusu çalışıyor\n');

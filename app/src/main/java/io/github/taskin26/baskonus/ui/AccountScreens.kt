@@ -33,6 +33,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.taskin26.baskonus.Me
 import io.github.taskin26.baskonus.Repository
 import kotlinx.coroutines.launch
@@ -61,7 +62,8 @@ fun LoginScreen(repository: Repository) {
     var registering by rememberSaveable { mutableStateOf(true) }
     var phone by rememberSaveable { mutableStateOf("") }
     var name by rememberSaveable { mutableStateOf("") }
-    var invite by rememberSaveable { mutableStateOf("") }
+    var typedInvite by rememberSaveable { mutableStateOf("") }
+    val pendingInvite by repository.pendingInvite.collectAsStateWithLifecycle()
     var password by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -85,7 +87,13 @@ fun LoginScreen(repository: Repository) {
             if (registering) "Şifre (en az 8 karakter)" else "Şifre",
             password, { password = it }, KeyboardType.Password
         )
-        if (registering) Field("Davet kodu", invite, { invite = it })
+        if (registering) {
+            if (pendingInvite != null) {
+                Text("✓ Davetin alındı, kod yazman gerekmez", color = MaterialTheme.colorScheme.primary)
+            } else {
+                Field("Davet kodu", typedInvite, { typedInvite = it })
+            }
+        }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Button(
             enabled = !busy,
@@ -96,11 +104,14 @@ fun LoginScreen(repository: Repository) {
                 scope.launch {
                     error = if (registering) {
                         repository.signIn(
-                            "register", "phone" to phone, "name" to name, "password" to password, "invite" to invite
+                            "register", "phone" to phone, "name" to name, "password" to password,
+                            "invite" to (pendingInvite ?: typedInvite)
                         )
                     } else {
                         repository.signIn("login", "phone" to phone, "password" to password)
                     }
+                    // Davet geçersizse elle yazılabilsin
+                    if (error?.startsWith("Davet kodu") == true) repository.setPendingInvite(null)
                     busy = false
                 }
             }

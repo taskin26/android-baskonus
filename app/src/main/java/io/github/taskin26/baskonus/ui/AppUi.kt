@@ -10,11 +10,13 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -68,6 +70,7 @@ fun AppUi(
 ) {
     val token by repository.token.collectAsStateWithLifecycle()
     val snapshot by repository.snapshot.collectAsStateWithLifecycle()
+    val pendingInvite by repository.pendingInvite.collectAsStateWithLifecycle()
     val notice by repository.notice.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
 
@@ -91,6 +94,23 @@ fun AppUi(
     BackHandler(enabled = screen != "home") { screen = "home" }
 
     MaterialTheme(colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors) {
+        // Bir web sayfası kullanıcıdan habersiz kişi ekletemesin diye onay istenir
+        pendingInvite?.takeIf { token != null }?.let { code ->
+            AlertDialog(
+                onDismissRequest = { repository.setPendingInvite(null) },
+                title = { Text("Davet kabul edilsin mi?") },
+                text = { Text("Daveti gönderen kişi listene eklenir ve seninle konuşabilir.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        repository.setPendingInvite(null)
+                        repository.action("use_invite", "code" to code)
+                    }) { Text("Kabul et") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { repository.setPendingInvite(null) }) { Text("Vazgeç") }
+                }
+            )
+        }
         Scaffold(snackbarHost = { SnackbarHost(snackbar) }) { padding ->
             Box(
                 Modifier

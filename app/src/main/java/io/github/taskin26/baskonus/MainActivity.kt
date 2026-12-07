@@ -1,6 +1,8 @@
 package io.github.taskin26.baskonus
 
 import android.Manifest
+import android.content.ClipboardManager
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.os.Build
@@ -29,6 +31,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         volumeControlStream = AudioManager.STREAM_MUSIC
+        if (savedInstanceState == null) readInvite(intent)
         setContent {
             AppUi(
                 repository = repository,
@@ -41,6 +44,25 @@ class MainActivity : ComponentActivity() {
                 repository.token.collect { if (it != null) goOnline() }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        readInvite(intent)
+    }
+
+    private fun readInvite(intent: Intent) {
+        if (intent.action == Intent.ACTION_VIEW) {
+            Invite.codeFrom(intent.dataString)?.let(repository::setPendingInvite)
+        }
+    }
+
+    /** Davet sayfası indirme sırasında bağlantıyı panoya koyar; kayıtta kod yazılmasın diye okunur. */
+    private fun readInviteFromClipboard() {
+        if (repository.token.value != null || repository.pendingInvite.value != null) return
+        val clip = runCatching { getSystemService(ClipboardManager::class.java).primaryClip }.getOrNull() ?: return
+        if (clip.itemCount == 0) return
+        Invite.codeFromClipboard(clip.getItemAt(0).text?.toString())?.let(repository::setPendingInvite)
     }
 
     private var permissionsAsked = false
@@ -72,7 +94,7 @@ class MainActivity : ComponentActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         // Odak giderse tuşun bırakıldığını göremeyebiliriz; mikrofon açık kalmasın
-        if (!hasFocus) repository.stopTalking()
+        if (hasFocus) readInviteFromClipboard() else repository.stopTalking()
     }
 
     override fun onStop() {

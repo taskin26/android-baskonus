@@ -127,6 +127,34 @@ test('kişi isteği, engelleme ve gizlilik', async () => {
   assert.equal((await b.api('state')).contacts.length, 0); // engellenenin isteği ulaşmaz
 });
 
+test('kişisel davet', async () => {
+  const a = await user('Ali');
+  const invite = await a.api('create_invite', { phone: '0532 111 22 33' });
+  assert.equal(invite.phone, '+905321112233');
+  assert.equal((await a.api('create_invite')).code, invite.code);
+
+  const reg = await post('register', {
+    invite: invite.code, phone: `0${nextPhone++}`, name: 'Davetli', password: 'sifre1234'
+  });
+  assert.equal(reg.status, 200);
+  const [contact] = (await a.api('state')).contacts;
+  assert.deepEqual([contact.name, contact.relation], ['Davetli', 'accepted']);
+  assert.equal((await post('state', {}, reg.body.token)).body.contacts[0].relation, 'accepted');
+
+  const b = await user('Bora'); // zaten üye olan da daveti kullanabilir
+  await b.api('use_invite', { code: invite.code });
+  assert.equal((await b.api('state')).contacts[0].name, 'Ali');
+  await a.api('remove_contact', { id: b.id, block: true });
+  await b.api('use_invite', { code: invite.code }); // engel davetle aşılamaz
+  assert.equal((await b.api('state')).contacts.length, 0);
+  assert.equal((await a.api('state')).contacts.length, 1);
+  assert.equal((await post('use_invite', { code: 'yok' }, b.token)).status, 404);
+
+  const page = await fetch(`http://127.0.0.1:${PORT}/davet/${invite.code}`);
+  assert.match(await page.text(), new RegExp(`intent://davet/${invite.code}#`));
+  assert.equal((await fetch(`http://127.0.0.1:${PORT}/davet/%22%3E%3Cscript%3E`)).status, 404);
+});
+
 test('birebir canlı konuşma ve izinler', async () => {
   const [a, b, c] = [await user('Ali'), await user('Bora'), await user('Cem')];
   await befriend(a, b);

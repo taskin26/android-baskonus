@@ -1,7 +1,7 @@
 const db = require('./db');
 const realtime = require('./realtime');
 const {
-  hashPassword, checkPassword, newToken, sha256, safeEqual, normalizePhone, Limiter
+  hashPassword, checkPassword, newToken, newInviteCode, sha256, safeEqual, normalizePhone, Limiter
 } = require('./auth');
 
 const MAX_GROUP_MEMBERS = 50;
@@ -68,13 +68,31 @@ async function requireContacts(userId, ids) {
   if (found.length !== ids.length) fail(400, 'Yalnızca kişi listendekileri ekleyebilirsin');
 }
 
+/** Kişisel davetin sahibini döner; kod geçersiz veya süresi dolmuşsa undefined. */
+const inviterOf = async (code) => (await db.rows(
+  `SELECT u.id, u.name FROM invites i JOIN users u ON u.id = i.user_id
+   WHERE i.code = $1 AND i.expires_at > now()`, [code]))[0];
+
+/** Davet eden ile geleni onay beklemeden kişi yapar; aralarında engel varsa dokunmaz. */
+async function connectInvited(inviterId, userId) {
+  if (inviterId === userId) return;
+  await db.rows(`INSERT INTO contacts
+    SELECT a, b, 'accepted' FROM (VALUES ($1::int, $2::int), ($2, $1)) AS pair (a, b)
+    WHERE NOT EXISTS (SELECT 1 FROM contacts WHERE status = 'blocked'
+      AND ((user_id = $1 AND peer_id = $2) OR (user_id = $2 AND peer_id = $1)))
+    ON CONFLICT (user_id, peer_id) DO UPDATE SET status = 'accepted'`, [inviterId, userId]);
+  realtime.refresh([inviterId, userId]);
+}
+
 // Oturum gerektirmeyen işlemler
 const open = {
   async register(body) {
     if (inviteFailures.blocked('all')) fail(429, 'Çok fazla deneme yapıldı, sonra tekrar dene');
-    if (!safeEqual(String(body.invite || '').trim(), process.env.INVITE_CODE)) {
+    const invite = String(body.invite || '').trim();
+    const inviter = await inviterOf(invite);
+    if (!inviter && !safeEqual(invite, process.env.INVITE_CODE)) {
       inviteFailures.add('all');
-      fail(403, 'Davet kodu yanlış');
+      fail(403, 'Davet kodu yanlış veya süresi dolmuş');
     }
     const phone = cleanPhone(body.phone);
     const name = cleanName(body.name, 'Ad');
@@ -84,6 +102,7 @@ const open = {
       `INSERT INTO users (phone, name, password, token_hash) VALUES ($1, $2, $3, $4)
        ON CONFLICT (phone) DO NOTHING RETURNING id`, [phone, name, password, sha256(token)]);
     if (!created.length) fail(409, 'Bu numara zaten kayıtlı, giriş yap');
+    if (inviter) await connectInvited(inviter.id, created[0].id);
     return { token };
   },
 
@@ -203,6 +222,24 @@ const authed = {
     });
     realtime.refresh([user.id, peer.id]);
     return { relation: result };
+  },
+
+  /** Kişisel davet kodu verir; telefon gönderilirse uluslararası biçimini de döner. */
+  async create_invite(user, body) {
+    const phone = body.phone ? cleanPhone(body.phone) : null;
+    const [current] = await db.rows(`SELECT code FROM invites
+      WHERE user_id = $1 AND expires_at > now() + interval '3 days' LIMIT 1`, [user.id]);
+    if (current) return { code: current.code, phone };
+    const code = newInviteCode();
+    await db.rows('INSERT INTO invites (code, user_id) VALUES ($1, $2)', [code, user.id]);
+    return { code, phone };
+  },
+
+  /** Zaten üye olan biri davet bağlantısını açıp onaylarsa. */
+  async use_invite(user, body) {
+    const inviter = await inviterOf(String(body.code || ''));
+    if (!inviter) fail(404, 'Davetin süresi dolmuş, yenisini iste');
+    await connectInvited(inviter.id, user.id);
   },
 
   async accept_contact(user, body) {
