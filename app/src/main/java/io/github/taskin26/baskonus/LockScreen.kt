@@ -58,15 +58,7 @@ object LockScreen {
             .onFailure { openAppDetails(context) }
     }
 
-    /** Xiaomi'nin "Otomatik başlatma" listesi. */
-    fun openXiaomiAutoStart(context: Context) {
-        val intent = Intent().setClassName(
-            "com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"
-        )
-        runCatching { context.startActivity(intent) }.onFailure { openAppDetails(context) }
-    }
-
-    private fun openAppDetails(context: Context) {
+    fun openAppDetails(context: Context) {
         val uri = "package:${context.packageName}".toUri()
         runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, uri)) }
     }

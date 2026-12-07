@@ -1,5 +1,6 @@
 package io.github.taskin26.baskonus
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.media.AudioManager
 import android.os.SystemClock
@@ -72,6 +73,11 @@ class Repository(context: Context) {
     private val _newVersion = MutableStateFlow<String?>(null)
     val newVersion = _newVersion.asStateFlow()
     private var updateCheckedAt = 0L
+    private val updater = Updater(context, client)
+
+    /** Güncelleme iniyorsa yüzdesi. */
+    private val _updateProgress = MutableStateFlow<Int?>(null)
+    val updateProgress = _updateProgress.asStateFlow()
 
     /** Bağlantıdan veya panodan gelen, henüz kullanılmamış davet kodu. */
     private val _pendingInvite = MutableStateFlow<String?>(null)
@@ -111,6 +117,23 @@ class Repository(context: Context) {
         audio.startPlayback()
         socket.connect(current)
         checkForUpdate()
+    }
+
+    fun installUpdate() {
+        if (updateProgress.value != null) return
+        _updateProgress.value = 0
+        scope.launch {
+            try {
+                val file = updater.download { _updateProgress.value = it }
+                if (mainVisible) updater.install(file) else show("Güncelleme indi, Güncelle'ye yeniden bas")
+            } catch (_: IOException) {
+                show("Güncelleme indirilemedi, tekrar dene")
+            } catch (_: ActivityNotFoundException) {
+                show("Kurulum penceresi açılamadı")
+            } finally {
+                _updateProgress.value = null
+            }
+        }
     }
 
     private fun checkForUpdate() {

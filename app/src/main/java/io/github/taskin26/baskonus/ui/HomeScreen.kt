@@ -41,9 +41,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import io.github.taskin26.baskonus.BuildConfig
 import io.github.taskin26.baskonus.Contact
 import io.github.taskin26.baskonus.ConversationKey
 import io.github.taskin26.baskonus.Invite
@@ -97,7 +95,7 @@ fun HomeScreen(
             TextButton(onClick = onProfile) { Text("Profilim") }
             TextButton(onClick = onSettings) { Text("Ayarlar") }
         }
-        newVersion?.let { UpdateBanner(it) }
+        newVersion?.let { UpdateBanner(repository, it) }
         SetupTip(repository, data.me.email != null, onSettings, onProfile)
         data.resetRequests.firstOrNull()?.let { ResetRequestCard(repository, it) }
         (talk as? TalkState.Hearing)?.let { hearing ->
@@ -121,8 +119,8 @@ fun HomeScreen(
 }
 
 @Composable
-private fun UpdateBanner(version: String) {
-    val context = LocalContext.current
+private fun UpdateBanner(repository: Repository, version: String) {
+    val progress by repository.updateProgress.collectAsStateWithLifecycle()
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
@@ -133,12 +131,11 @@ private fun UpdateBanner(version: String) {
         ) {
             Column(Modifier.weight(1f)) {
                 Text("Yeni sürüm var: $version", style = MaterialTheme.typography.titleMedium)
-                Text("İndir, inen dosyayı aç, Güncelle'ye bas.", style = MaterialTheme.typography.bodySmall)
+                Text("Hesabın ve kişilerin kalır.", style = MaterialTheme.typography.bodySmall)
             }
-            Button(onClick = {
-                val intent = Intent(Intent.ACTION_VIEW, "${BuildConfig.SERVER_URL}/bas-konus.apk".toUri())
-                runCatching { context.startActivity(intent) }
-            }) { Text("İndir") }
+            Button(onClick = repository::installUpdate, enabled = progress == null) {
+                Text(progress?.let { "%$it" } ?: "Güncelle")
+            }
         }
     }
 }

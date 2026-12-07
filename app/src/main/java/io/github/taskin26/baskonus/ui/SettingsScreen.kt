@@ -1,5 +1,6 @@
 package io.github.taskin26.baskonus.ui
 
+import android.os.Build
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +36,7 @@ import io.github.taskin26.baskonus.BringToFront
 import io.github.taskin26.baskonus.BuildConfig
 import io.github.taskin26.baskonus.LockScreen
 import io.github.taskin26.baskonus.Repository
+import io.github.taskin26.baskonus.VendorGuide
 
 @Composable
 fun SettingsScreen(repository: Repository, onBack: () -> Unit) {
@@ -71,9 +73,9 @@ fun SettingsScreen(repository: Repository, onBack: () -> Unit) {
                 "\"Kilit ekranında göster\" ve \"Arka planda çalışırken yeni pencere aç\" izinlerini ver.",
                 xiaomi
             ) { LockScreen.requestXiaomiPermissions(context) }
-            PermissionRow(
-                "Xiaomi: otomatik başlatma", "Listede Bas Konuş'u aç.", granted = null
-            ) { LockScreen.openXiaomiAutoStart(context) }
+        }
+        VendorGuide.forManufacturer(Build.MANUFACTURER)?.let { guide ->
+            PermissionRow(guide.title, guide.description, granted = null) { guide.open(context) }
         }
 
         Section("Konuşma gelince")
