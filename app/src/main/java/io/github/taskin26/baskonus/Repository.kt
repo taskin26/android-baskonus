@@ -33,7 +33,7 @@ class Repository(context: Context) {
         const val MAX_BOOST_STEP = 5
         const val BOOST_STEP_PERCENT = 40
         const val MAX_VOLUME_PERCENT = 100 + MAX_BOOST_STEP * BOOST_STEP_PERCENT
-        const val UPDATE_CHECK_MS = 30 * 60 * 1000L
+        const val UPDATE_CHECK_MS = 60 * 1000L
     }
 
     private val prefs = context.getSharedPreferences("session", Context.MODE_PRIVATE)
