@@ -1,0 +1,204 @@
+package io.github.taskin26.baskonus.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import io.github.taskin26.baskonus.Me
+import io.github.taskin26.baskonus.Repository
+import kotlinx.coroutines.launch
+
+@Composable
+fun Field(
+    label: String,
+    value: String,
+    onChange: (String) -> Unit,
+    type: KeyboardType = KeyboardType.Text
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onChange,
+        label = { Text(label) },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = type),
+        visualTransformation = if (type == KeyboardType.Password) PasswordVisualTransformation()
+        else androidx.compose.ui.text.input.VisualTransformation.None,
+        modifier = Modifier.fillMaxWidth()
+    )
+}
+
+@Composable
+fun LoginScreen(repository: Repository) {
+    var registering by rememberSaveable { mutableStateOf(true) }
+    var phone by rememberSaveable { mutableStateOf("") }
+    var name by rememberSaveable { mutableStateOf("") }
+    var invite by rememberSaveable { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)
+    ) {
+        Text("Bas Konuş", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.primary)
+        Text(
+            if (registering) "Telefon numaranla hesap oluştur" else "Numaran ve şifrenle giriş yap",
+            style = MaterialTheme.typography.bodyLarge
+        )
+        Field("Telefon numaran", phone, { phone = it }, KeyboardType.Phone)
+        if (registering) Field("Adın", name, { name = it })
+        Field(
+            if (registering) "Şifre (en az 8 karakter)" else "Şifre",
+            password, { password = it }, KeyboardType.Password
+        )
+        if (registering) Field("Davet kodu", invite, { invite = it })
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        Button(
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth().height(52.dp),
+            onClick = {
+                busy = true
+                error = null
+                scope.launch {
+                    error = if (registering) {
+                        repository.signIn(
+                            "register", "phone" to phone, "name" to name, "password" to password, "invite" to invite
+                        )
+                    } else {
+                        repository.signIn("login", "phone" to phone, "password" to password)
+                    }
+                    busy = false
+                }
+            }
+        ) {
+            Text(if (busy) "Bağlanıyor..." else if (registering) "Kayıt ol" else "Giriş yap")
+        }
+        if (busy) {
+            Text(
+                "İlk bağlantı bir dakika kadar sürebilir.",
+                style = MaterialTheme.typography.bodySmall,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        TextButton(
+            enabled = !busy,
+            onClick = { registering = !registering; error = null },
+            modifier = Modifier.align(Alignment.CenterHorizontally)
+        ) {
+            Text(if (registering) "Hesabım var" else "Yeni hesap oluştur")
+        }
+    }
+}
+
+@Composable
+fun LoadingScreen() {
+    Column(
+        Modifier.fillMaxSize().padding(32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically)
+    ) {
+        CircularProgressIndicator()
+        Text("Bağlanıyor... Bu bir dakika kadar sürebilir.", textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
+fun ProfileScreen(repository: Repository, me: Me, onBack: () -> Unit) {
+    var name by rememberSaveable { mutableStateOf(me.name) }
+    var deleting by remember { mutableStateOf(false) }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        TextButton(onClick = onBack) { Text("‹ Geri") }
+        Text("Profilim", style = MaterialTheme.typography.headlineMedium)
+        Text(me.phone, style = MaterialTheme.typography.titleMedium)
+        Field("Adın", name, { name = it })
+        Button(
+            enabled = name.trim() != me.name,
+            onClick = { repository.action("update_profile", "name" to name) }
+        ) { Text("Adı kaydet") }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Meşgulüm", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Açıkken sesler çalmaz, Kaçırılanlar'a kaydedilir.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            Switch(
+                checked = me.busy,
+                onCheckedChange = { repository.action("update_profile", "status" to if (it) "busy" else "available") }
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(onClick = repository::logout, modifier = Modifier.fillMaxWidth()) { Text("Çıkış yap") }
+        TextButton(onClick = { deleting = true }, modifier = Modifier.fillMaxWidth()) {
+            Text("Hesabımı sil", color = MaterialTheme.colorScheme.error)
+        }
+    }
+    if (deleting) DeleteAccountDialog(repository) { deleting = false }
+}
+
+@Composable
+private fun DeleteAccountDialog(repository: Repository, onClose: () -> Unit) {
+    var password by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Hesap silinsin mi?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Kişilerin, grupların ve bıraktığın sesler kalıcı olarak silinir. Geri alınamaz.")
+                Field("Şifren", password, { password = it }, KeyboardType.Password)
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { scope.launch { error = repository.deleteAccount(password) } }) {
+                Text("Kalıcı olarak sil", color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text("Vazgeç") } }
+    )
+}

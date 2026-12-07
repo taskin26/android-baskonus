@@ -1,0 +1,144 @@
+package io.github.taskin26.baskonus.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.taskin26.baskonus.ConversationKey
+import io.github.taskin26.baskonus.Kind
+import io.github.taskin26.baskonus.Presence
+import io.github.taskin26.baskonus.Repository
+
+private val LightColors = lightColorScheme(
+    primary = Color(0xFF0B5D4E),
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFC5E8DF),
+    onPrimaryContainer = Color(0xFF00201A),
+    secondaryContainer = Color(0xFFD5E6E0),
+    onSecondaryContainer = Color(0xFF10201C),
+    background = Color(0xFFF6FAF8),
+    surface = Color(0xFFF6FAF8),
+    surfaceContainer = Color(0xFFE8F0ED),
+    error = Color(0xFFB3261E)
+)
+private val DarkColors = darkColorScheme(
+    primary = Color(0xFF7FD6C2),
+    onPrimary = Color(0xFF00382E),
+    primaryContainer = Color(0xFF0B5D4E),
+    onPrimaryContainer = Color(0xFFC5E8DF),
+    secondaryContainer = Color(0xFF2B3F39),
+    onSecondaryContainer = Color(0xFFD5E6E0),
+    background = Color(0xFF0F1513),
+    surface = Color(0xFF0F1513),
+    surfaceContainer = Color(0xFF1B2421)
+)
+val TalkingRed = Color(0xFFC62828)
+
+@Composable
+fun AppUi(
+    repository: Repository,
+    onConversationChanged: (ConversationKey?) -> Unit,
+    onTalk: (ConversationKey) -> Unit
+) {
+    val token by repository.token.collectAsStateWithLifecycle()
+    val snapshot by repository.snapshot.collectAsStateWithLifecycle()
+    val notice by repository.notice.collectAsStateWithLifecycle()
+    val snackbar = remember { SnackbarHostState() }
+
+    // "home", "profile", "USER:12" veya "GROUP:3"
+    var screen by rememberSaveable { mutableStateOf("home") }
+    var tab by rememberSaveable { mutableStateOf(0) }
+    val conversation = screen.substringAfter(':', "").toIntOrNull()
+        ?.let { ConversationKey(Kind.valueOf(screen.substringBefore(':')), it) }
+
+    LaunchedEffect(token) { if (token == null) screen = "home" }
+    LaunchedEffect(notice) {
+        notice?.let {
+            snackbar.showSnackbar(it)
+            repository.noticeShown()
+        }
+    }
+    DisposableEffect(conversation) {
+        onConversationChanged(conversation)
+        onDispose { onConversationChanged(null) }
+    }
+    BackHandler(enabled = screen != "home") { screen = "home" }
+
+    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors) {
+        Scaffold(snackbarHost = { SnackbarHost(snackbar) }) { padding ->
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .consumeWindowInsets(padding)
+                    .imePadding()
+            ) {
+                val data = snapshot
+                when {
+                    token == null -> LoginScreen(repository)
+                    data == null -> LoadingScreen()
+                    screen == "profile" -> ProfileScreen(repository, data.me) { screen = "home" }
+                    conversation != null ->
+                        TalkScreen(repository, data, conversation, onTalk) { screen = "home" }
+                    else -> HomeScreen(
+                        repository = repository,
+                        data = data,
+                        tab = tab,
+                        onTab = { tab = it },
+                        onOpen = { screen = "${it.kind}:${it.id}" },
+                        onProfile = { screen = "profile" }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun PresenceDot(presence: Presence) {
+    val color = when (presence) {
+        Presence.ONLINE -> Color(0xFF2E9E5B)
+        Presence.BUSY -> Color(0xFFE08A00)
+        Presence.OFFLINE -> Color(0xFF9AA5A1)
+    }
+    Box(Modifier.size(12.dp).background(color, CircleShape))
+}
+
+fun presenceText(presence: Presence) = when (presence) {
+    Presence.ONLINE -> "Çevrimiçi"
+    Presence.BUSY -> "Meşgul"
+    Presence.OFFLINE -> "Çevrimdışı"
+}
+
+@Composable
+fun Centered(text: String) {
+    Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+        Text(text, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+    }
+}

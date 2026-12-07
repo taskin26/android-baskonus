@@ -1,73 +1,243 @@
+// Boş bir Postgres gerekir: DATABASE_URL=postgres://... npm test
 const test = require('node:test');
-const assert = require('node:assert');
+const assert = require('node:assert/strict');
 const net = require('node:net');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
 const WebSocket = require('ws');
+const { normalizePhone } = require('./auth');
 
 const PORT = 18099;
+const INVITE = 'test-davet';
+const FRAME = Buffer.alloc(164, 7);
 let proc;
+let nextPhone = 5000000000 + Math.floor(Math.random() * 9e8);
 
 test.before(async () => {
-  proc = spawn(process.execPath, [`${__dirname}/index.js`], { env: { ...process.env, PORT } });
+  proc = spawn(process.execPath, [`${__dirname}/index.js`], {
+    env: { ...process.env, PORT, INVITE_CODE: INVITE }, stdio: ['ignore', 'pipe', 'inherit']
+  });
   await once(proc.stdout, 'data');
 });
 test.after(() => proc.kill());
 
-async function client(userId, roomId) {
-  const ws = new WebSocket(`ws://127.0.0.1:${PORT}`);
+async function post(method, body = {}, token = '') {
+  const res = await fetch(`http://127.0.0.1:${PORT}/api/${method}`, {
+    method: 'POST', body: JSON.stringify(body), headers: { authorization: `Bearer ${token}` }
+  });
+  const binary = res.headers.get('content-type').includes('octet');
+  return { status: res.status, body: binary ? Buffer.from(await res.arrayBuffer()) : await res.json() };
+}
+
+async function user(name) {
+  const phone = `0${nextPhone++}`;
+  const { status, body } = await post('register', { invite: INVITE, phone, name, password: 'sifre1234' });
+  assert.equal(status, 200);
+  const u = { name, phone, token: body.token };
+  u.api = async (method, data) => {
+    const r = await post(method, data, u.token);
+    assert.equal(r.status, 200, `${method}: ${r.body.error}`);
+    return r.body;
+  };
+  u.id = (await u.api('state')).me.id;
+  return u;
+}
+
+async function befriend(a, b) {
+  await a.api('add_contact', { phone: b.phone });
+  await b.api('accept_contact', { id: a.id });
+}
+
+async function connect(u) {
+  const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
   const inbox = [];
   let wake = () => {};
-  ws.on('message', (d, bin) => { inbox.push(bin ? d : JSON.parse(d)); wake(); });
-  ws.next = async () => {
+  ws.on('message', (d, bin) => {
+    const m = bin ? { type: 'audio', d } : JSON.parse(d);
+    if (m.type !== 'refresh') { inbox.push(m); wake(); }
+  });
+  ws.next = async (type) => {
+    const limit = setTimeout(() => { inbox.push({ type: 'zaman aşımı' }); wake(); }, 7000);
     while (!inbox.length) await new Promise((r) => { wake = r; });
-    return inbox.shift();
+    clearTimeout(limit);
+    const m = inbox.shift();
+    assert.equal(m.type, type);
+    return m;
   };
   ws.json = (o) => ws.send(JSON.stringify(o));
   await once(ws, 'open');
-  ws.json({ type: 'join', roomId, userId });
-  assert.equal((await ws.next()).type, 'joined');
+  ws.json({ type: 'auth', token: u.token });
+  await ws.next('ready');
   return ws;
 }
+const talk = async (ws, kind, id, frames = 30) => {
+  ws.json({ type: 'talk_start', kind, id });
+  const granted = await ws.next('talk_granted');
+  for (let i = 0; i < frames; i++) ws.send(FRAME);
+  ws.json({ type: 'talk_stop' });
+  return granted;
+};
+async function until(fn) {
+  for (let i = 0; i < 60; i++) {
+    const value = await fn();
+    if (value) return value;
+    await new Promise((r) => { setTimeout(r, 50); });
+  }
+  throw new Error('beklenen durum oluşmadı');
+}
 
-test('söz hakkı, ses aktarımı ve bırakma', async () => {
-  const a = await client('A', 'r1');
-  const b = await client('B', 'r1');
-  a.json({ type: 'floor_request' });
-  assert.equal((await a.next()).type, 'floor_granted');
-  assert.equal((await b.next()).speakerId, 'A');
-  b.json({ type: 'floor_request' });
-  assert.deepEqual(await b.next(), { type: 'floor_denied', speakerId: 'A' });
-  b.send(Buffer.alloc(640, 9)); // söz hakkı yok, aktarılmamalı
-  a.send(Buffer.alloc(640, 7));
-  assert.deepEqual(await b.next(), Buffer.alloc(640, 7));
-  a.json({ type: 'floor_release' });
-  assert.equal((await b.next()).speakerId, null);
-  b.json({ type: 'floor_request' });
-  assert.equal((await b.next()).type, 'floor_granted');
-  assert.equal((await a.next()).speakerId, 'B'); // B'nin izinsiz sesi A'ya gelmedi
-  b.terminate();
-  assert.equal((await a.next()).speakerId, null);
-  a.close();
+test('telefon biçimleri', () => {
+  for (const p of ['0532 111 22 33', '5321112233', '+90 (532) 111-22-33', '00905321112233', '905321112233']) {
+    assert.equal(normalizePhone(p), '+905321112233');
+  }
+  assert.equal(normalizePhone('+491701234567'), '+491701234567');
+  assert.equal(normalizePhone('123'), null);
 });
 
-test('sessiz konuşmacının söz hakkı alınır', async () => {
-  const a = await client('A', 'r2');
-  a.json({ type: 'floor_request' });
-  assert.equal((await a.next()).type, 'floor_granted');
-  assert.equal((await a.next()).type, 'floor_revoked');
-  a.close();
+test('kayıt ve giriş kuralları', async () => {
+  const a = await user('Ali');
+  const reg = { phone: a.phone, name: 'Sahte', password: 'sifre1234' };
+  assert.equal((await post('register', { ...reg, invite: 'yanlis' })).status, 403);
+  assert.equal((await post('register', { ...reg, invite: INVITE })).status, 409);
+  assert.equal((await post('state', {}, 'uydurma')).status, 401);
+  assert.equal((await post('constructor', {}, a.token)).status, 404);
+  const login = await post('login', { phone: a.phone, password: 'sifre1234' });
+  assert.equal(login.status, 200);
+  assert.equal((await post('state', {}, a.token)).status, 401); // eski oturum düştü
+  for (let i = 0; i < 10; i++) {
+    assert.equal((await post('login', { phone: a.phone, password: 'x' })).status, 401);
+  }
+  assert.equal((await post('login', { phone: a.phone, password: 'sifre1234' })).status, 429);
 });
 
-test('bozuk paket sunucuyu çökertmez', async () => {
+test('kişi isteği, engelleme ve gizlilik', async () => {
+  const [a, b] = [await user('Ayşe'), await user('Burak')];
+  assert.equal((await post('add_contact', { phone: '05990000001' }, a.token)).status, 404);
+  await a.api('add_contact', { phone: b.phone });
+  const pending = (await a.api('state')).contacts[0];
+  assert.equal(pending.relation, 'outgoing');
+  assert.equal(pending.name, pending.phone); // onaydan önce ad gizli
+  assert.equal((await post('accept_contact', { id: b.id }, a.token)).status, 404); // kendi isteğini onaylayamaz
+  await b.api('accept_contact', { id: a.id });
+  assert.equal((await a.api('state')).contacts[0].name, 'Burak');
+
+  await b.api('remove_contact', { id: a.id, block: true });
+  assert.equal((await a.api('state')).contacts.length, 0);
+  await a.api('add_contact', { phone: b.phone });
+  assert.equal((await b.api('state')).contacts.length, 0); // engellenenin isteği ulaşmaz
+});
+
+test('birebir canlı konuşma ve izinler', async () => {
+  const [a, b, c] = [await user('Ali'), await user('Bora'), await user('Cem')];
+  await befriend(a, b);
+  const [wa, wb, wc] = [await connect(a), await connect(b), await connect(c)];
+  assert.equal((await a.api('state')).contacts[0].presence, 'online');
+
+  wc.json({ type: 'talk_start', kind: 'user', id: a.id });
+  await wc.next('talk_denied'); // kişi değil
+
+  wa.json({ type: 'talk_start', kind: 'user', id: b.id });
+  assert.equal((await wa.next('talk_granted')).live, 1);
+  const heard = await wb.next('hear_start');
+  assert.deepEqual([heard.from, heard.kind, heard.id], ['Ali', 'user', a.id]);
+  wb.json({ type: 'talk_start', kind: 'user', id: a.id });
+  await wb.next('talk_denied'); // karşı taraf konuşuyor
+  wa.send(FRAME);
+  assert.deepEqual((await wb.next('audio')).d, FRAME);
+  wa.json({ type: 'talk_stop' });
+  await wb.next('hear_end');
+
+  // Kısa dokunuş: başlat + hemen bırak, kanal kilitlenmemeli
+  wa.json({ type: 'talk_start', kind: 'user', id: b.id });
+  wa.json({ type: 'talk_stop' });
+  await wb.next('hear_start');
+  await wb.next('hear_end');
+  assert.equal((await talk(wb, 'user', a.id, 0)).live, 1);
+  assert.equal((await a.api('state')).messages.length + (await b.api('state')).messages.length, 0);
+  for (const w of [wa, wb, wc]) w.close();
+});
+
+test('çevrimdışı ve meşgul kişiye ses kaydı bırakılır', async () => {
+  const [a, b, c] = [await user('Ali'), await user('Bora'), await user('Cem')];
+  await befriend(a, b);
+  const wa = await connect(a);
+  assert.deepEqual(await talk(wa, 'user', b.id), { type: 'talk_granted', live: 0, missed: 1 });
+  const [msg] = await until(async () => {
+    const m = (await b.api('state')).messages;
+    return m.length && m;
+  });
+  assert.deepEqual([msg.senderName, msg.durationMs, msg.heard], ['Ali', 600, false]);
+  assert.equal((await b.api('message_audio', { id: msg.id })).length, 30 * 164);
+  assert.equal((await post('message_audio', { id: msg.id }, c.token)).status, 404); // başkası dinleyemez
+  await b.api('message_heard', { id: msg.id });
+  assert.equal((await b.api('state')).messages[0].heard, true);
+  await b.api('delete_message', { id: msg.id });
+  assert.equal((await b.api('state')).messages.length, 0);
+
+  const wb = await connect(b);
+  await b.api('update_profile', { status: 'busy' });
+  assert.equal((await a.api('state')).contacts[0].presence, 'busy');
+  assert.equal((await talk(wa, 'user', b.id)).missed, 1);
+  await until(async () => (await b.api('state')).messages.length === 1);
+  wa.close();
+  wb.close();
+});
+
+test('grup konuşması', async () => {
+  const [a, b, c, d] = [await user('Ali'), await user('Bora'), await user('Cem'), await user('Derya')];
+  await befriend(a, b);
+  await befriend(a, c);
+  assert.equal((await post('create_group', { name: 'Ekip', members: [d.id] }, a.token)).status, 400);
+  const { id } = await a.api('create_group', { name: 'Ekip', members: [b.id, c.id] });
+  const [wa, wb, wd] = [await connect(a), await connect(b), await connect(d)];
+  wd.json({ type: 'talk_start', kind: 'group', id });
+  await wd.next('talk_denied'); // üye değil
+  assert.deepEqual(await talk(wb, 'group', id), { type: 'talk_granted', live: 1, missed: 1 });
+  assert.equal((await wa.next('hear_start')).name, 'Ekip');
+  const [msg] = await until(async () => {
+    const m = (await c.api('state')).messages;
+    return m.length && m;
+  });
+  assert.deepEqual([msg.senderName, msg.groupName], ['Bora', 'Ekip']);
+  await c.api('leave_group', { groupId: id });
+  assert.equal((await a.api('state')).groups[0].members.length, 2);
+  for (const w of [wa, wb, wd]) w.close();
+});
+
+test('yarıda kopan dinleyiciye kayıt kalır, hesap silinir', async () => {
+  const [a, b] = [await user('Ali'), await user('Bora')];
+  await befriend(a, b);
+  const [wa, wb] = [await connect(a), await connect(b)];
+  wa.json({ type: 'talk_start', kind: 'user', id: b.id });
+  await wa.next('talk_granted');
+  for (let i = 0; i < 30; i++) wa.send(FRAME);
+  wb.terminate();
+  await until(async () => (await a.api('state')).contacts[0].presence === 'offline');
+  wa.json({ type: 'talk_stop' });
+  await until(async () => (await b.api('state')).messages.length === 1);
+
+  assert.equal((await post('delete_account', { password: 'yanlis' }, a.token)).status, 403);
+  await a.api('delete_account', { password: 'sifre1234' });
+  await wa.next('auth_failed');
+  const state = await b.api('state');
+  assert.equal(state.contacts.length + state.messages.length, 0);
+});
+
+test('sessiz konuşmacı kesilir, bozuk paket sunucuyu çökertmez', async () => {
+  const [a, b] = [await user('Ali'), await user('Bora')];
+  await befriend(a, b);
+  const wa = await connect(a);
+  wa.json({ type: 'talk_start', kind: 'user', id: b.id });
+  await wa.next('talk_granted');
+  await wa.next('talk_ended');
+  wa.close();
+
   const s = net.connect(PORT, '127.0.0.1');
   s.on('error', () => {});
-  s.write('GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n' +
+  s.write('GET /ws HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n' +
     'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n');
   await once(s, 'data');
   s.write(Buffer.from([0xff, 0xff, 0xff, 0xff]));
   await once(s, 'close');
-  const a = await client('A', 'r3');
-  a.close();
-  assert.equal(proc.exitCode, null);
+  assert.equal((await fetch(`http://127.0.0.1:${PORT}/`)).status, 200);
 });

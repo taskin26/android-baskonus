@@ -1,0 +1,256 @@
+/**
+ * Canlı konuşma. İstemci önce {type:'auth', token} gönderir.
+ * İstemciden: talk_start {kind:'user'|'group', id}, talk_stop, keepalive, ikili ses çerçeveleri
+ * Sunucudan:  ready, auth_failed, refresh, talk_granted {live, missed}, talk_denied {reason},
+ *             talk_ended {reason}, notice {text}, hear_start {from, kind, id, name}, hear_end
+ * Ses: 20 ms'lik IMA ADPCM çerçeveleri (4 bayt başlık + 160 bayt, 16 kHz mono).
+ */
+const WebSocket = require('ws');
+const db = require('./db');
+
+const FRAME_BYTES = 164;
+const FRAME_MS = 20;
+const MAX_TALK_MS = 60 * 1000;
+const MAX_FRAMES = MAX_TALK_MS / FRAME_MS + 100;
+const MIN_STORED_MS = 400;
+const SILENCE_MS = 4000; // Söz alıp ses göndermeyen kanalı kilitlemesin
+const MAX_BACKLOG_BYTES = 64 * 1024;
+const MAX_STORED_PER_SENDER = 10 * 1024 * 1024;
+const AUTH_TIMEOUT_MS = 10 * 1000;
+
+const online = new Map(); // userId -> ws
+const groupTalks = new Map(); // groupId -> talk
+
+const send = (ws, payload) => {
+  if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(payload));
+};
+
+function presence(userId, availability) {
+  if (!online.has(userId)) return 'offline';
+  return availability === 'busy' ? 'busy' : 'online';
+}
+
+function refresh(userIds) {
+  for (const id of new Set(userIds)) {
+    const ws = online.get(id);
+    if (ws) send(ws, { type: 'refresh' });
+  }
+}
+
+function updateUser(userId, changes) {
+  const ws = online.get(userId);
+  if (ws) Object.assign(ws.user, changes);
+}
+
+function kick(userId) {
+  const ws = online.get(userId);
+  if (!ws) return;
+  send(ws, { type: 'auth_failed' });
+  ws.close();
+}
+
+async function resolveTarget(user, kind, id) {
+  if (!Number.isInteger(id)) return null;
+  if (kind === 'user') {
+    const rows = await db.rows(`SELECT 1 FROM contacts
+      WHERE user_id = $1 AND peer_id = $2 AND status = 'accepted'`, [user.id, id]);
+    // Alıcı tarafında sohbet, konuşanın adıyla görünür
+    return rows.length ? { recipients: [id], conversation: { kind, id: user.id, name: user.name } } : null;
+  }
+  if (kind === 'group') {
+    const rows = await db.rows(`SELECT m.user_id, g.name FROM group_members m
+      JOIN groups g ON g.id = m.group_id WHERE g.id = $1`, [id]);
+    if (!rows.some((r) => r.user_id === user.id)) return null;
+    return {
+      groupId: id,
+      recipients: rows.map((r) => r.user_id).filter((uid) => uid !== user.id),
+      conversation: { kind, id, name: rows[0].name }
+    };
+  }
+  return null;
+}
+
+async function startTalk(ws, { kind, id }) {
+  if (ws.talk) return;
+  const deny = (reason) => send(ws, { type: 'talk_denied', reason });
+  const target = await resolveTarget(ws.user, kind, id);
+  if (!target) return deny('Bu kişi veya grupla konuşamazsın');
+  if (ws.hearing) return deny(`${ws.hearing.speaker.user.name} konuşuyor`);
+  const current = target.groupId && groupTalks.get(target.groupId);
+  if (current) return deny(`${current.speaker.user.name} konuşuyor`);
+
+  const now = Date.now();
+  const talk = {
+    speaker: ws, groupId: target.groupId || null, live: new Set(), missed: new Set(),
+    frames: [], startedAt: now, lastAudioAt: now
+  };
+  for (const userId of target.recipients) {
+    const peer = online.get(userId);
+    if (peer && peer.user.status === 'available' && !peer.hearing && !peer.talk) {
+      talk.live.add(peer);
+      peer.hearing = talk;
+      send(peer, { type: 'hear_start', from: ws.user.name, ...target.conversation });
+    } else {
+      talk.missed.add(userId);
+    }
+  }
+  ws.talk = talk;
+  if (talk.groupId) groupTalks.set(talk.groupId, talk);
+  send(ws, { type: 'talk_granted', live: talk.live.size, missed: talk.missed.size });
+}
+
+function endTalk(ws, reason) {
+  const { talk } = ws;
+  if (!talk) return;
+  ws.talk = null;
+  if (talk.groupId) groupTalks.delete(talk.groupId);
+  for (const peer of talk.live) {
+    peer.hearing = null;
+    send(peer, { type: 'hear_end' });
+  }
+  if (reason) send(ws, { type: 'talk_ended', reason });
+  storeMissed(talk).catch((err) => console.error('Ses kaydedilemedi:', err.message));
+}
+
+async function storeMissed(talk) {
+  const durationMs = talk.frames.length * FRAME_MS;
+  if (!talk.missed.size || durationMs < MIN_STORED_MS) return;
+  const sender = talk.speaker.user;
+  const ids = [...talk.missed];
+  const audio = Buffer.concat(talk.frames);
+  const [{ used }] = await db.rows(
+    'SELECT coalesce(sum(octet_length(audio)), 0)::int AS used FROM messages WHERE sender_id = $1', [sender.id]);
+  if (used + audio.length > MAX_STORED_PER_SENDER) {
+    send(talk.speaker, { type: 'notice', text: 'Sesli mesaj kotan doldu, mesaj bırakılamadı' });
+    return;
+  }
+  // Konuşma sırasında hesabını silen alıcı kaydı bozmasın diye alıcılar users üzerinden seçilir
+  await db.rows(`WITH m AS (
+      INSERT INTO messages (sender_id, group_id, audio, duration_ms) VALUES ($1, $2, $3, $4) RETURNING id)
+    INSERT INTO message_recipients (message_id, user_id)
+    SELECT m.id, u.id FROM m, users u WHERE u.id = ANY($5)`,
+  [sender.id, talk.groupId, audio, durationMs, ids]);
+  refresh(ids);
+}
+
+function relayAudio(ws, data) {
+  const { talk } = ws;
+  if (!talk || data.length !== FRAME_BYTES || talk.frames.length >= MAX_FRAMES) return;
+  talk.lastAudioAt = Date.now();
+  talk.frames.push(data);
+  for (const peer of talk.live) {
+    if (peer.readyState === WebSocket.OPEN && peer.bufferedAmount < MAX_BACKLOG_BYTES) {
+      peer.send(data, { binary: true });
+    }
+  }
+}
+
+function disconnect(ws, api) {
+  if (!ws.user) return;
+  endTalk(ws);
+  if (ws.hearing) {
+    // Yarıda kopan dinleyici konuşmanın tamamını sonradan dinleyebilsin
+    ws.hearing.live.delete(ws);
+    ws.hearing.missed.add(ws.user.id);
+    ws.hearing = null;
+  }
+  if (online.get(ws.user.id) === ws) {
+    online.delete(ws.user.id);
+    announce(ws.user.id, api);
+  }
+}
+
+const announce = (userId, api) => api.relatedUserIds(userId).then(refresh)
+  .catch((err) => console.warn('Durum duyurulamadı:', err.message));
+
+async function login(ws, token, api) {
+  const user = await api.authenticate(typeof token === 'string' ? token : '');
+  if (ws.readyState !== WebSocket.OPEN) return;
+  if (!user) {
+    send(ws, { type: 'auth_failed' });
+    ws.close();
+    return;
+  }
+  const old = online.get(user.id);
+  ws.user = user;
+  online.set(user.id, ws);
+  if (old) {
+    disconnect(old, api);
+    old.user = null;
+    old.terminate();
+  }
+  send(ws, { type: 'ready' });
+  announce(user.id, api);
+}
+
+function attach(server, api) {
+  const wss = new WebSocket.Server({ server, path: '/ws', maxPayload: 4096 });
+
+  wss.on('connection', (ws) => {
+    Object.assign(ws, { user: null, talk: null, hearing: null, isAlive: true });
+    let queue = Promise.resolve(); // Komutlar geliş sırasıyla işlenir
+    let queued = 0;
+    const enqueue = (fn) => {
+      queued++;
+      queue = queue.then(fn).catch((err) => {
+        console.error('Komut hatası:', err.message);
+        ws.terminate(); // İstemci yeniden bağlanıp temiz başlar
+      }).finally(() => queued--);
+    };
+    const authTimer = setTimeout(() => { if (!ws.user) ws.terminate(); }, AUTH_TIMEOUT_MS);
+
+    ws.on('pong', () => { ws.isAlive = true; });
+    ws.on('error', (err) => console.warn('Soket hatası:', err.message));
+    ws.on('close', () => {
+      clearTimeout(authTimer);
+      enqueue(() => disconnect(ws, api));
+    });
+    ws.on('message', (data, isBinary) => {
+      if (isBinary) return relayAudio(ws, data);
+      if (queued > 50) return ws.terminate();
+      let message;
+      try {
+        message = JSON.parse(data.toString('utf8'));
+      } catch {
+        return undefined;
+      }
+      if (!message) return undefined;
+      return enqueue(() => {
+        if (message.type === 'auth' && !ws.user) return login(ws, message.token, api);
+        if (!ws.user || ws.readyState !== WebSocket.OPEN) return undefined;
+        if (message.type === 'talk_start') return startTalk(ws, message);
+        if (message.type === 'talk_stop') return endTalk(ws);
+        return undefined;
+      });
+    });
+  });
+
+  // Kopuk bağlantıları temizle
+  const pinger = setInterval(() => {
+    for (const ws of wss.clients) {
+      if (!ws.isAlive) {
+        ws.terminate();
+        continue;
+      }
+      ws.isAlive = false;
+      ws.ping();
+    }
+  }, 15000);
+
+  const watchdog = setInterval(() => {
+    const now = Date.now();
+    for (const ws of online.values()) {
+      if (!ws.talk) continue;
+      if (now - ws.talk.startedAt > MAX_TALK_MS) endTalk(ws, 'Bir seferde en fazla 1 dakika konuşabilirsin');
+      else if (now - ws.talk.lastAudioAt > SILENCE_MS) endTalk(ws, 'Ses gelmediği için konuşma kesildi');
+    }
+  }, 1000);
+
+  return () => {
+    clearInterval(pinger);
+    clearInterval(watchdog);
+    for (const ws of wss.clients) ws.terminate();
+  };
+}
+
+module.exports = { attach, presence, refresh, updateUser, kick };

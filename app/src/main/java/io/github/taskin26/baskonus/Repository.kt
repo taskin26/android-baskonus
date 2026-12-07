@@ -1,0 +1,312 @@
+package io.github.taskin26.baskonus
+
+import android.content.Context
+import androidx.core.content.edit
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
+import org.json.JSONObject
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+sealed interface TalkState {
+    data object Idle : TalkState
+    data class Requesting(val key: ConversationKey) : TalkState
+    data class Talking(val key: ConversationKey, val live: Int, val missed: Int) : TalkState
+    data class Hearing(val key: ConversationKey, val speaker: String, val title: String) : TalkState
+}
+
+/** Uygulamanın tek durum kaynağı. Tüm işlevler ana iş parçacığından çağrılır. */
+class Repository(context: Context) {
+    private val prefs = context.getSharedPreferences("session", Context.MODE_PRIVATE)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private val client = OkHttpClient.Builder().pingInterval(15, TimeUnit.SECONDS).build()
+    // Uyuyan ücretsiz sunucunun açılması ~1 dakika sürebilir
+    private val api = Api(
+        client.newBuilder().readTimeout(90, TimeUnit.SECONDS).build(), BuildConfig.SERVER_URL
+    )
+    private val socket = PttSocket(
+        scope = scope,
+        client = client.newBuilder().readTimeout(90, TimeUnit.SECONDS).build(),
+        url = BuildConfig.SERVER_URL.replaceFirst("http", "ws") + "/ws",
+        onEvent = ::onEvent,
+        onLost = ::onConnectionLost,
+        onAudio = ::onAudioReceived
+    )
+    private val audio = AudioEngine(scope, ::onAudioCaptured)
+
+    private val _token = MutableStateFlow(prefs.getString("token", null))
+    val token = _token.asStateFlow()
+    private val _snapshot = MutableStateFlow<Snapshot?>(null)
+    val snapshot = _snapshot.asStateFlow()
+    private val _connected = MutableStateFlow(false)
+    val connected = _connected.asStateFlow()
+    private val _talk = MutableStateFlow<TalkState>(TalkState.Idle)
+    val talk = _talk.asStateFlow()
+    private val _playingId = MutableStateFlow<Int?>(null)
+    val playingId = _playingId.asStateFlow()
+    /** Ekranda kısa süre gösterilecek uyarı. */
+    private val _notice = MutableStateFlow<String?>(null)
+    val notice = _notice.asStateFlow()
+
+    // Ses iş parçacıkları okur
+    @Volatile private var talking = false
+    @Volatile private var hearing = false
+    /** Sunucudan beklenen talk_start cevabı sayısı; eski cevaplar yenisiyle karışmasın. */
+    private var pendingStarts = 0
+
+    private var refreshJob: Job? = null
+    private var refreshAgain = false
+    private var clipJob: Job? = null
+
+    private fun onAudioReceived(frame: ByteArray) {
+        if (hearing) audio.enqueue(frame)
+    }
+
+    private fun onAudioCaptured(frame: ByteArray) {
+        if (talking) socket.sendAudio(frame)
+    }
+
+    // --- Bağlantı ---
+
+    fun goOnline() {
+        val current = token.value ?: return
+        audio.startPlayback()
+        socket.connect(current)
+    }
+
+    fun goOffline() {
+        socket.disconnect()
+        onConnectionLost()
+        audio.stopPlayback()
+    }
+
+    fun networkChanged() = socket.reconnectNow()
+
+    private fun onConnectionLost() {
+        _connected.value = false
+        pendingStarts = 0
+        hearing = false
+        endCapture()
+        _talk.value = TalkState.Idle
+    }
+
+    private fun onEvent(event: JSONObject) {
+        when (event.optString("type")) {
+            "ready" -> {
+                _connected.value = true
+                refresh()
+            }
+            "refresh" -> refresh()
+            "auth_failed" -> clearSession("Oturum kapandı, tekrar giriş yap")
+            "talk_granted" -> onGranted(event.getInt("live"), event.getInt("missed"))
+            "talk_denied" -> {
+                pendingStarts--
+                if (pendingStarts == 0 && talk.value is TalkState.Requesting) _talk.value = TalkState.Idle
+                show(event.getString("reason"))
+            }
+            "notice" -> show(event.getString("text"))
+            "talk_ended" -> {
+                show(event.getString("reason"))
+                if (talking) {
+                    endCapture()
+                    _talk.value = TalkState.Idle
+                }
+            }
+            "hear_start" -> {
+                stopClip()
+                audio.clearIncoming()
+                hearing = true
+                _talk.value = TalkState.Hearing(
+                    key = ConversationKey(
+                        if (event.getString("kind") == "group") Kind.GROUP else Kind.USER, event.getInt("id")
+                    ),
+                    speaker = event.getString("from"),
+                    title = event.getString("name")
+                )
+            }
+            "hear_end" -> {
+                hearing = false
+                if (talk.value is TalkState.Hearing) _talk.value = TalkState.Idle
+            }
+        }
+    }
+
+    // --- Konuşma ---
+
+    fun startTalking(key: ConversationKey) {
+        if (!connected.value) return show("Henüz bağlı değil")
+        if (talk.value !is TalkState.Idle) return
+        stopClip()
+        _talk.value = TalkState.Requesting(key)
+        pendingStarts++
+        socket.send("talk_start", "kind" to key.kind.name.lowercase(java.util.Locale.ROOT), "id" to key.id)
+    }
+
+    fun stopTalking() {
+        val state = talk.value
+        if (state !is TalkState.Requesting && state !is TalkState.Talking) return
+        // Cevap henüz gelmemiş olsa bile bırak; yoksa mikrofon açık kalabilir
+        endCapture()
+        _talk.value = TalkState.Idle
+        socket.send("talk_stop")
+    }
+
+    private fun onGranted(live: Int, missed: Int) {
+        pendingStarts--
+        val state = talk.value
+        // Parmak çoktan kalktıysa mikrofonu açma (talk_stop zaten gönderildi)
+        if (pendingStarts > 0 || state !is TalkState.Requesting) return
+        audio.clearIncoming()
+        talking = true
+        if (audio.startCapture()) {
+            _talk.value = TalkState.Talking(state.key, live, missed)
+        } else {
+            stopTalking()
+            show("Mikrofon açılamadı")
+        }
+    }
+
+    private fun endCapture() {
+        talking = false
+        audio.stopCapture()
+    }
+
+    // --- Kaçırılan sesler ---
+
+    fun toggleMessage(message: VoiceMessage) {
+        val wasPlaying = playingId.value == message.id
+        stopClip()
+        if (wasPlaying || talk.value !is TalkState.Idle) return
+        _playingId.value = message.id
+        clipJob = launchSafely {
+            try {
+                val data = api.callRaw("message_audio", token.value, "id" to message.id)
+                audio.playClip(data)
+                if (!message.heard) api.call("message_heard", token.value, "id" to message.id)
+                refresh()
+            } finally {
+                if (playingId.value == message.id) _playingId.value = null
+            }
+        }
+    }
+
+    private fun stopClip() {
+        clipJob?.cancel()
+        clipJob = null
+        _playingId.value = null
+    }
+
+    fun deleteMessage(id: Int) {
+        if (playingId.value == id) stopClip()
+        action("delete_message", "id" to id)
+    }
+
+    // --- Hesap ve kişiler ---
+
+    /** Başarılıysa null, değilse hata metni döner. */
+    suspend fun signIn(method: String, vararg params: Pair<String, Any?>): String? = try {
+        val newToken = api.call(method, null, *params).getString("token")
+        prefs.edit { putString("token", newToken) }
+        _token.value = newToken
+        null
+    } catch (e: IOException) {
+        e.userMessage()
+    }
+
+    /** Başarılıysa null, değilse hata metni döner. */
+    suspend fun perform(method: String, vararg params: Pair<String, Any?>): String? = try {
+        api.call(method, token.value, *params)
+        refresh()
+        null
+    } catch (e: IOException) {
+        if (e is ApiException && e.code == 401) clearSession(e.message)
+        e.userMessage()
+    }
+
+    fun action(method: String, vararg params: Pair<String, Any?>) {
+        scope.launch { perform(method, *params)?.let(::show) }
+    }
+
+    suspend fun deleteAccount(password: String): String? {
+        val error = try {
+            api.call("delete_account", token.value, "password" to password)
+            null
+        } catch (e: IOException) {
+            e.userMessage()
+        }
+        if (error == null) clearSession("Hesabın silindi")
+        return error
+    }
+
+    fun logout() {
+        val old = token.value
+        clearSession(null)
+        scope.launch { runCatching { api.call("logout", old) } }
+    }
+
+    private fun clearSession(message: String?) {
+        if (token.value == null) return
+        prefs.edit { remove("token") }
+        stopClip()
+        goOffline()
+        refreshJob?.cancel()
+        _token.value = null
+        _snapshot.value = null
+        message?.let(::show)
+    }
+
+    private fun refresh() {
+        if (refreshJob?.isActive == true) {
+            refreshAgain = true
+            return
+        }
+        refreshJob = launchSafely {
+            do {
+                refreshAgain = false
+                val current = token.value ?: return@launchSafely
+                try {
+                    val fresh = parseSnapshot(api.call("state", current))
+                    if (token.value == current) _snapshot.value = fresh
+                } catch (e: IOException) {
+                    if (e is ApiException && e.code == 401) throw e
+                    if (!connected.value) return@launchSafely // Bağlanınca zaten yenilenir
+                    refreshAgain = true
+                    delay(3000)
+                }
+                delay(300) // Peş peşe gelen değişiklikleri birleştir
+            } while (refreshAgain)
+        }
+    }
+
+    private fun launchSafely(block: suspend () -> Unit) = scope.launch {
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: ApiException) {
+            if (e.code == 401) clearSession(e.message) else show(e.userMessage())
+        } catch (e: IOException) {
+            show(e.userMessage())
+        }
+    }
+
+    fun show(message: String) {
+        _notice.value = message
+    }
+
+    fun noticeShown() {
+        _notice.value = null
+    }
+
+    private fun IOException.userMessage() =
+        if (this is ApiException) message.orEmpty() else "İnternet bağlantını kontrol et"
+}

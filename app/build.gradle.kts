@@ -1,29 +1,41 @@
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// Sunucu adresi uygulamaya gömülür. Değiştirmek için gradle.properties içindeki serverUrl.
+val serverUrl = providers.gradleProperty("serverUrl").get().trimEnd('/')
+
 android {
-    namespace = "com.example.pttpro"
-    compileSdk = 35
+    namespace = "io.github.taskin26.baskonus"
+    compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.example.pttpro"
+        applicationId = "io.github.taskin26.baskonus"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        targetSdk = 36
+        versionCode = 2
+        versionName = "2.0.0"
+        buildConfigField("String", "SERVER_URL", "\"$serverUrl\"")
+        // Şifresiz bağlantı yalnızca yerel testte (http:// adresi verilirse) açılır
+        manifestPlaceholders["cleartext"] = serverUrl.startsWith("http://").toString()
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
-            // Telefona doğrudan kurulabilsin diye debug anahtarıyla imzalanır.
-            // Play Store'a yüklenecekse kalıcı bir anahtar tanımlanmalıdır.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            // Dağıtılacak APK kalıcı anahtarla ayrıca yeniden imzalanır
             signingConfig = signingConfigs.getByName("debug")
         }
     }
 
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -34,10 +46,12 @@ android {
 }
 
 dependencies {
-    implementation("androidx.core:core-ktx:1.15.0")
-    implementation("androidx.appcompat:appcompat:1.7.0")
-    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
-    implementation("com.google.android.material:material:1.12.0")
+    implementation(platform("androidx.compose:compose-bom:2025.05.01"))
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.activity:activity-compose:1.10.1")
+    implementation("androidx.core:core-ktx:1.16.0")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    testImplementation("junit:junit:4.13.2")
 }

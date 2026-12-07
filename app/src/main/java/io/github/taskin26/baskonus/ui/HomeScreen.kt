@@ -1,0 +1,344 @@
+package io.github.taskin26.baskonus.ui
+
+import android.app.Activity
+import android.content.Intent
+import android.provider.ContactsContract
+import android.text.format.DateUtils
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.taskin26.baskonus.Contact
+import io.github.taskin26.baskonus.ConversationKey
+import io.github.taskin26.baskonus.Kind
+import io.github.taskin26.baskonus.Presence
+import io.github.taskin26.baskonus.Relation
+import io.github.taskin26.baskonus.Repository
+import io.github.taskin26.baskonus.Snapshot
+import io.github.taskin26.baskonus.TalkState
+import kotlinx.coroutines.launch
+
+@Composable
+fun HomeScreen(
+    repository: Repository,
+    data: Snapshot,
+    tab: Int,
+    onTab: (Int) -> Unit,
+    onOpen: (ConversationKey) -> Unit,
+    onProfile: () -> Unit
+) {
+    val connected by repository.connected.collectAsStateWithLifecycle()
+    val talk by repository.talk.collectAsStateWithLifecycle()
+    val unheard = data.messages.count { !it.heard }
+
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Bas Konuş", style = MaterialTheme.typography.headlineSmall)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val presence = when {
+                        !connected -> Presence.OFFLINE
+                        data.me.busy -> Presence.BUSY
+                        else -> Presence.ONLINE
+                    }
+                    PresenceDot(presence)
+                    Text(
+                        if (connected) presenceText(presence) else "Bağlanıyor...",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            }
+            TextButton(onClick = onProfile) { Text("Profilim") }
+        }
+        (talk as? TalkState.Hearing)?.let { hearing ->
+            Button(
+                onClick = { onOpen(hearing.key) },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+            ) { Text("${hearing.speaker} konuşuyor • Aç") }
+        }
+        TabRow(selectedTabIndex = tab) {
+            val titles = listOf("Kişiler", "Gruplar", if (unheard > 0) "Kaçırılan ($unheard)" else "Kaçırılan")
+            titles.forEachIndexed { index, title ->
+                Tab(selected = tab == index, onClick = { onTab(index) }, text = { Text(title, maxLines = 1) })
+            }
+        }
+        when (tab) {
+            0 -> ContactsTab(repository, data, onOpen)
+            1 -> GroupsTab(repository, data, onOpen)
+            else -> MessagesTab(repository, data)
+        }
+    }
+}
+
+@Composable
+private fun ContactsTab(repository: Repository, data: Snapshot, onOpen: (ConversationKey) -> Unit) {
+    var adding by remember { mutableStateOf(false) }
+    val sorted = data.contacts.sortedBy {
+        when (it.relation) {
+            Relation.INCOMING -> 0
+            Relation.ACCEPTED -> 1 + it.person.presence.ordinal
+            Relation.OUTGOING -> 9
+        }
+    }
+    Column(Modifier.fillMaxSize()) {
+        Button(onClick = { adding = true }, modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+            Text("Kişi ekle")
+        }
+        if (sorted.isEmpty()) {
+            Centered("Henüz kimse yok. Rehberinden bir kişi ekle; kabul edince konuşmaya başlayın.")
+        } else {
+            LazyColumn {
+                items(sorted, key = { it.person.id }) { ContactRow(repository, it, onOpen) }
+            }
+        }
+    }
+    if (adding) AddContactDialog(repository) { adding = false }
+}
+
+@Composable
+private fun ContactRow(repository: Repository, contact: Contact, onOpen: (ConversationKey) -> Unit) {
+    val id = contact.person.id
+    when (contact.relation) {
+        Relation.ACCEPTED -> ListItem(
+            leadingContent = { PresenceDot(contact.person.presence) },
+            headlineContent = { Text(contact.person.name) },
+            supportingContent = { Text(presenceText(contact.person.presence)) },
+            modifier = Modifier.clickable { onOpen(ConversationKey(Kind.USER, id)) }
+        )
+        Relation.OUTGOING -> ListItem(
+            headlineContent = { Text(contact.phone) },
+            supportingContent = { Text("Kabul etmesi bekleniyor") },
+            trailingContent = {
+                TextButton(onClick = { repository.action("remove_contact", "id" to id) }) { Text("İptal") }
+            }
+        )
+        Relation.INCOMING -> Column(Modifier.padding(16.dp)) {
+            Text("${contact.person.name} seni eklemek istiyor", style = MaterialTheme.typography.titleMedium)
+            Text(contact.phone, style = MaterialTheme.typography.bodyMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { repository.action("accept_contact", "id" to id) }) { Text("Kabul et") }
+                OutlinedButton(onClick = { repository.action("remove_contact", "id" to id) }) { Text("Reddet") }
+                TextButton(onClick = { repository.action("remove_contact", "id" to id, "block" to true) }) {
+                    Text("Engelle")
+                }
+            }
+        }
+    }
+    HorizontalDivider()
+}
+
+@Composable
+private fun AddContactDialog(repository: Repository, onClose: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var phone by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var notFound by remember { mutableStateOf(false) }
+
+    // Seçici yalnızca dokunulan numarayı verir; rehberin tamamına erişim izni gerekmez
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val uri = result.data?.data
+        if (result.resultCode == Activity.RESULT_OK && uri != null) {
+            context.contentResolver.query(
+                uri, arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER), null, null, null
+            )?.use { if (it.moveToFirst()) phone = it.getString(0).orEmpty() }
+            error = null
+            notFound = false
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Kişi ekle") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        val intent = Intent(Intent.ACTION_PICK)
+                            .setType(ContactsContract.CommonDataKinds.Phone.CONTENT_TYPE)
+                        runCatching { picker.launch(intent) }.onFailure { error = "Rehber açılamadı, numarayı yaz" }
+                    }
+                ) { Text("Rehberden seç") }
+                Field("Telefon numarası", phone, { phone = it; error = null; notFound = false }, KeyboardType.Phone)
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                if (notFound) {
+                    TextButton(onClick = {
+                        val text = "Seninle Bas Konuş'ta konuşmak istiyorum. Uygulamayı ve davet kodunu benden iste."
+                        val share = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+                        context.startActivity(Intent.createChooser(share, "Davet et"))
+                    }) { Text("Davet et") }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = phone.isNotBlank(),
+                onClick = {
+                    scope.launch {
+                        error = repository.perform("add_contact", "phone" to phone)
+                        notFound = error?.contains("henüz") == true
+                        if (error == null) onClose()
+                    }
+                }
+            ) { Text("Ekle") }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text("Vazgeç") } }
+    )
+}
+
+@Composable
+private fun GroupsTab(repository: Repository, data: Snapshot, onOpen: (ConversationKey) -> Unit) {
+    var creating by remember { mutableStateOf(false) }
+    val friends = data.contacts.filter { it.relation == Relation.ACCEPTED }
+    Column(Modifier.fillMaxSize()) {
+        Button(
+            enabled = friends.isNotEmpty(),
+            onClick = { creating = true },
+            modifier = Modifier.fillMaxWidth().padding(16.dp)
+        ) { Text("Grup kur") }
+        if (data.groups.isEmpty()) {
+            Centered(if (friends.isEmpty()) "Grup kurmak için önce kişi ekle." else "Henüz grubun yok.")
+        } else {
+            LazyColumn {
+                items(data.groups, key = { it.id }) { group ->
+                    val online = group.members.count { it.presence != Presence.OFFLINE }
+                    ListItem(
+                        headlineContent = { Text(group.name) },
+                        supportingContent = { Text("${group.members.size} kişi, $online çevrimiçi") },
+                        modifier = Modifier.clickable { onOpen(ConversationKey(Kind.GROUP, group.id)) }
+                    )
+                    HorizontalDivider()
+                }
+            }
+        }
+    }
+    if (creating) {
+        var name by remember { mutableStateOf("") }
+        PickPeopleDialog(
+            title = "Grup kur",
+            confirm = "Kur",
+            people = friends,
+            header = { Field("Grup adı", name, { name = it }) },
+            onClose = { creating = false }
+        ) { ids -> repository.perform("create_group", "name" to name, "members" to ids) }
+    }
+}
+
+@Composable
+fun PickPeopleDialog(
+    title: String,
+    confirm: String,
+    people: List<Contact>,
+    header: @Composable () -> Unit = {},
+    onClose: () -> Unit,
+    onConfirm: suspend (List<Int>) -> String?
+) {
+    var selected by remember { mutableStateOf(emptySet<Int>()) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                header()
+                LazyColumn(Modifier.heightIn(max = 280.dp)) {
+                    items(people, key = { it.person.id }) { contact ->
+                        val id = contact.person.id
+                        val toggle = { selected = if (id in selected) selected - id else selected + id }
+                        Row(
+                            Modifier.fillMaxWidth().clickable { toggle() },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(checked = id in selected, onCheckedChange = { toggle() })
+                            Text(contact.person.name)
+                        }
+                    }
+                }
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = selected.isNotEmpty(),
+                onClick = {
+                    scope.launch {
+                        error = onConfirm(selected.toList())
+                        if (error == null) onClose()
+                    }
+                }
+            ) { Text(confirm) }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text("Vazgeç") } }
+    )
+}
+
+@Composable
+private fun MessagesTab(repository: Repository, data: Snapshot) {
+    val playingId by repository.playingId.collectAsStateWithLifecycle()
+    if (data.messages.isEmpty()) {
+        Centered("Kaçırdığın ses yok. Çevrimdışı veya meşgulken gelen sesler 7 gün burada kalır.")
+        return
+    }
+    LazyColumn {
+        items(data.messages, key = { it.id }) { message ->
+            ListItem(
+                headlineContent = {
+                    Text(message.title, fontWeight = if (message.heard) FontWeight.Normal else FontWeight.Bold)
+                },
+                supportingContent = {
+                    val time = DateUtils.getRelativeTimeSpanString(message.createdAt)
+                    Text("${(message.durationMs + 999) / 1000} sn • $time")
+                },
+                trailingContent = {
+                    Row {
+                        TextButton(onClick = { repository.toggleMessage(message) }) {
+                            Text(if (playingId == message.id) "Durdur" else "Dinle")
+                        }
+                        TextButton(onClick = { repository.deleteMessage(message.id) }) { Text("Sil") }
+                    }
+                }
+            )
+            HorizontalDivider()
+        }
+    }
+}

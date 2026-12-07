@@ -1,0 +1,216 @@
+package io.github.taskin26.baskonus.ui
+
+import android.view.HapticFeedbackConstants
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.taskin26.baskonus.ConversationKey
+import io.github.taskin26.baskonus.Kind
+import io.github.taskin26.baskonus.Presence
+import io.github.taskin26.baskonus.Relation
+import io.github.taskin26.baskonus.Repository
+import io.github.taskin26.baskonus.Snapshot
+import io.github.taskin26.baskonus.TalkState
+
+@Composable
+fun TalkScreen(
+    repository: Repository,
+    data: Snapshot,
+    key: ConversationKey,
+    onTalk: (ConversationKey) -> Unit,
+    onBack: () -> Unit
+) {
+    val contact = data.contacts
+        .find { key.kind == Kind.USER && it.person.id == key.id && it.relation == Relation.ACCEPTED }
+    val group = data.groups.find { key.kind == Kind.GROUP && it.id == key.id }
+    if (contact == null && group == null) {
+        LaunchedEffect(Unit) { onBack() } // Kişi veya grup silindi
+        return
+    }
+    val connected by repository.connected.collectAsStateWithLifecycle()
+    val talk by repository.talk.collectAsStateWithLifecycle()
+    var confirming by remember { mutableStateOf<String?>(null) }
+    var addingMember by remember { mutableStateOf(false) }
+
+    Column(
+        Modifier.fillMaxSize().padding(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onBack) { Text("‹ Geri") }
+            Spacer(Modifier.weight(1f))
+            if (contact != null) {
+                TextButton(onClick = { confirming = "remove" }) { Text("Sil") }
+                TextButton(onClick = { confirming = "block" }) { Text("Engelle") }
+            } else {
+                TextButton(onClick = { addingMember = true }) { Text("Kişi ekle") }
+                TextButton(onClick = { confirming = "leave" }) { Text("Ayrıl") }
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Text(
+            contact?.person?.name ?: group!!.name,
+            style = MaterialTheme.typography.headlineMedium,
+            textAlign = TextAlign.Center
+        )
+        Text(
+            contact?.let { presenceText(it.person.presence) }
+                ?: group!!.members.joinToString { if (it.id == data.me.id) "Sen" else it.name },
+            style = MaterialTheme.typography.bodyLarge,
+            textAlign = TextAlign.Center,
+            maxLines = 3
+        )
+        Spacer(Modifier.weight(1f))
+        Text(
+            statusText(connected, talk, key, contact?.person?.presence),
+            style = MaterialTheme.typography.titleMedium,
+            textAlign = TextAlign.Center,
+            minLines = 2
+        )
+        Spacer(Modifier.height(24.dp))
+        PttButton(
+            talk = talk,
+            enabled = connected,
+            onPress = { onTalk(key) },
+            onRelease = repository::stopTalking
+        )
+        Spacer(Modifier.weight(1f))
+        Text(
+            "Bu ekranda ses tuşlarına basılı tutarak da konuşabilirsin.",
+            style = MaterialTheme.typography.bodySmall,
+            textAlign = TextAlign.Center
+        )
+    }
+
+    if (addingMember && group != null) {
+        val memberIds = group.members.map { it.id }
+        PickPeopleDialog(
+            title = "Gruba ekle",
+            confirm = "Ekle",
+            people = data.contacts.filter { it.relation == Relation.ACCEPTED && it.person.id !in memberIds },
+            onClose = { addingMember = false }
+        ) { ids ->
+            ids.firstNotNullOfOrNull { repository.perform("add_member", "groupId" to group.id, "id" to it) }
+        }
+    }
+    confirming?.let { what ->
+        val (title, text) = when (what) {
+            "remove" -> "Kişi silinsin mi?" to "İkinizin listesinden de kalkar. Sonra yeniden ekleyebilirsin."
+            "block" -> "Kişi engellensin mi?" to
+                "Sana birebir konuşamaz ve istek gönderemez. Engeli kaldırmak için numarasını yeniden ekle."
+            else -> "Gruptan ayrılıyor musun?" to "Yeniden katılmak için bir üyenin seni eklemesi gerekir."
+        }
+        AlertDialog(
+            onDismissRequest = { confirming = null },
+            title = { Text(title) },
+            text = { Text(text) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirming = null
+                    if (what == "leave") repository.action("leave_group", "groupId" to key.id)
+                    else repository.action("remove_contact", "id" to key.id, "block" to (what == "block"))
+                }) { Text("Evet") }
+            },
+            dismissButton = { TextButton(onClick = { confirming = null }) { Text("Vazgeç") } }
+        )
+    }
+}
+
+private fun statusText(connected: Boolean, talk: TalkState, key: ConversationKey, presence: Presence?) = when {
+    !connected -> "Bağlanıyor..."
+    talk is TalkState.Hearing && talk.key == key -> "${talk.speaker} konuşuyor"
+    talk is TalkState.Hearing -> "${talk.speaker} konuşuyor (${talk.title})"
+    talk is TalkState.Requesting -> "Bekle..."
+    talk is TalkState.Talking && talk.live == 0 -> "Konuş, sesin kaydediliyor. Sonra dinleyebilecek."
+    talk is TalkState.Talking && key.kind == Kind.GROUP && talk.missed > 0 ->
+        "Konuş, ${talk.live} kişi dinliyor. ${talk.missed} kişi sonra dinleyebilecek."
+    talk is TalkState.Talking && key.kind == Kind.GROUP -> "Konuş, ${talk.live} kişi dinliyor"
+    talk is TalkState.Talking -> "Konuş, seni duyuyor"
+    presence == Presence.OFFLINE || presence == Presence.BUSY -> "Şu an dinlemiyor. Basılı tutup ses bırakabilirsin."
+    else -> "Konuşmak için basılı tut"
+}
+
+@Composable
+private fun PttButton(talk: TalkState, enabled: Boolean, onPress: () -> Unit, onRelease: () -> Unit) {
+    val press by rememberUpdatedState(onPress)
+    val release by rememberUpdatedState(onRelease)
+    val view = LocalView.current
+    val talking = talk is TalkState.Talking
+    // Konuşmaya başlanabileceğini titreşimle bildir
+    LaunchedEffect(talking) { if (talking) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) }
+
+    val colors = MaterialTheme.colorScheme
+    val (background, foreground) = when {
+        !enabled -> colors.surfaceContainer to colors.onSurfaceVariant
+        talking -> TalkingRed to Color.White
+        talk is TalkState.Hearing -> colors.secondaryContainer to colors.onSecondaryContainer
+        talk is TalkState.Requesting -> colors.primaryContainer to colors.onPrimaryContainer
+        else -> colors.primary to colors.onPrimary
+    }
+    Box(
+        Modifier
+            .size(240.dp)
+            .clip(CircleShape)
+            .background(background)
+            .semantics { role = Role.Button }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown().consume()
+                    press()
+                    try {
+                        // Parmak düğmeden kaysa da basılı olduğu sürece konuşma sürer
+                        do {
+                            val event = awaitPointerEvent()
+                            event.changes.forEach { it.consume() }
+                        } while (event.changes.any { it.pressed })
+                    } finally {
+                        release()
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            when {
+                talking -> "KONUŞ"
+                talk is TalkState.Hearing -> "DİNLE"
+                else -> "BAS KONUŞ"
+            },
+            style = MaterialTheme.typography.headlineSmall,
+            color = foreground
+        )
+    }
+}

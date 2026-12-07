@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "PttPro"
+rootProject.name = "BasKonus"
 include(":app")
