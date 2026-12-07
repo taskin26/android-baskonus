@@ -39,7 +39,8 @@ class PttService : Service() {
 
     companion object {
         private const val TAG = "PttService"
-        private const val CHANNEL_ID = "connection"
+        private const val CHANNEL_ID = "connection_no_badge"
+        private const val OLD_CHANNEL_ID = "connection"
         private const val NOTIFICATION_ID = 1
         private const val ACTION_STOP = "stop"
 
@@ -83,9 +84,14 @@ class PttService : Service() {
     @Suppress("DEPRECATION")
     override fun onCreate() {
         super.onCreate()
-        getSystemService(NotificationManager::class.java).createNotificationChannel(
+        val notifications = getSystemService(NotificationManager::class.java)
+        notifications.createNotificationChannel(
+            // Samsung sürekli bildirimi simgede "1" diye sayar; rozet kapalı olmalı
             NotificationChannel(CHANNEL_ID, "Bağlantı", NotificationManager.IMPORTANCE_LOW)
+                .apply { setShowBadge(false) }
         )
+        // Var olan kanalın rozet ayarı değiştirilemediği için eski kanal silinir
+        runCatching { notifications.deleteNotificationChannel(OLD_CHANNEL_ID) }
         wakeLock = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "baskonus:connection")
             .apply { acquire() }
@@ -169,6 +175,7 @@ class PttService : Service() {
             .addAction(0, "Kapat", stop)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            .setBadgeIconType(NotificationCompat.BADGE_ICON_NONE)
             .build()
     }
 
