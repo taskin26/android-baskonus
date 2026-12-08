@@ -254,6 +254,7 @@ async function login(ws, { token, video }, api) {
     old.terminate();
   }
   send(ws, { type: 'ready' });
+  calls.connected(user.id);
   announce(user.id, api);
 }
 
@@ -297,6 +298,7 @@ function attach(server, api) {
         if (message.type === 'call_start') {
           return resolveTarget(ws.user, 'user', message.id).then((t) => calls.start(ws, message.id, Boolean(t)));
         }
+        if (message.type === 'call_alerting') return calls.alerting(ws, message.callId);
         if (message.type === 'call_accept') return calls.accept(ws, message.callId);
         if (message.type === 'call_end') return calls.hangUp(ws, message.callId);
         if (message.type === 'call_signal') return calls.signal(ws, message);

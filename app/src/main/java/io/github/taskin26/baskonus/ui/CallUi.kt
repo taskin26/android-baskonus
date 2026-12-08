@@ -58,7 +58,7 @@ fun CallUi(call: VideoCall, onAccept: () -> Unit, onHangUp: () -> Unit) {
             }
             val (name, status) = when (val s = state) {
                 is CallState.Incoming -> s.name to "Görüntülü arıyor"
-                is CallState.Outgoing -> s.name to if (s.callId == null) "Aranıyor..." else "Çalıyor..."
+                is CallState.Outgoing -> s.name to if (s.ringing) "Çalıyor..." else "Aranıyor..."
                 is CallState.Active -> s.name to if (s.connected) "" else "Bağlanıyor..."
                 CallState.Idle -> "" to "Görüşme bitti"
             }

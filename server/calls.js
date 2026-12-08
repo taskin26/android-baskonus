@@ -1,7 +1,7 @@
 /**
  * Birebir görüntülü arama. Görüntü ve ses buradan geçmez; sunucu yalnızca telefonları buluşturur.
- * İstemciden: call_start {id}, call_accept, call_end {callId}, call_signal {callId, data}
- * Sunucudan:  call_ringing {callId}, call_incoming {callId, id, from},
+ * İstemciden: call_start {id}, call_alerting {callId} (telefon gerçekten çalıyor), call_accept, call_end {callId}, call_signal {callId, data}
+ * Sunucudan:  call_ringing {callId}, call_alerting {callId}, call_incoming {callId, id, from},
  *             call_accepted {callId, iceServers}, call_signal {callId, data}, call_ended {callId, reason}
  */
 const crypto = require('node:crypto');
@@ -11,30 +11,25 @@ const { displayName } = require('./emoji');
 const RING_MS = 45 * 1000;
 const RECONNECT_MS = 25 * 1000;
 const STUN = [{ urls: ['stun:stun.cloudflare.com:3478'] }];
-const TURN_TTL_S = 24 * 60 * 60;
+const TURN_CACHE_MS = 60 * 60 * 1000;
 
 const callLimit = new Limiter(20, 10 * 60 * 1000);
 const calls = new Map(); // userId -> call
 
 let turn = { servers: STUN, until: 0 };
 
-/** Telefonlar birbirini doğrudan göremezse kullanılan Cloudflare aktarma sunucusunun geçici bilgileri. */
+/** Telefonlar birbirini doğrudan göremezse kullanılan aktarma sunucularının bilgileri. */
 async function iceServers() {
-  const key = process.env.TURN_KEY_ID?.trim();
-  const token = process.env.TURN_API_TOKEN?.trim();
-  if (!key || !token || turn.until > Date.now()) return turn.servers;
+  // Hazır liste veren adres, ör. https://ADIN.metered.live/api/v1/turn/credentials?apiKey=...
+  const url = process.env.TURN_URL?.trim();
+  if (!url || turn.until > Date.now()) return turn.servers;
   try {
-    const base = process.env.TURN_API_URL || 'https://rtc.live.cloudflare.com';
-    const res = await fetch(`${base}/v1/turn/keys/${encodeURIComponent(key)}/credentials/generate-ice-servers`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ttl: TURN_TTL_S }),
-      signal: AbortSignal.timeout(5000)
-    });
+    const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const servers = [(await res.json()).iceServers].flat()
-      .map((s) => ({ ...s, urls: [s.urls].flat() }));
-    turn = { servers, until: Date.now() + TURN_TTL_S * 500 }; // Yarı sürede yenilenir
+    const list = await res.json();
+    if (!Array.isArray(list) || !list.length) throw new Error('beklenmeyen cevap');
+    const servers = list.map(({ urls, username, credential }) => ({ urls: [urls].flat(), username, credential }));
+    turn = { servers, until: Date.now() + TURN_CACHE_MS };
   } catch (err) {
     console.warn('TURN bilgisi alınamadı:', err.message);
     turn = { servers: turn.until ? turn.servers : STUN, until: Date.now() + 60 * 1000 };
@@ -89,7 +84,25 @@ module.exports = ({ find, send, missed }) => {
       calls.set(me, call);
       calls.set(calleeId, call);
       send(ws, { type: 'call_ringing', callId: call.id });
-      return send(peer, { type: 'call_incoming', callId: call.id, id: me, from: displayName(ws.user) });
+      call.invite = { type: 'call_incoming', callId: call.id, id: me, from: displayName(ws.user) };
+      return send(peer, call.invite);
+    },
+
+    /** Aranan telefon çalmaya başladı. */
+    alerting(ws, callId) {
+      const call = calls.get(ws.user.id);
+      if (call?.id === callId && call.callee === ws.user.id) tell(call.caller, { type: 'call_alerting', callId });
+    },
+
+    /**
+     * Telefon (yeniden) bağlandı. Ağ değişince sunucu eski, ölü bağlantıyı bir süre canlı sanır ve arama
+     * oraya gider; bu yüzden çalan arama yeni bağlantıya tekrar gönderilir.
+     */
+    connected(userId) {
+      const call = calls.get(userId);
+      if (!call || call.active) return;
+      if (call.callee === userId) tell(userId, call.invite);
+      else unanswered(call, 'Arama iptal edildi', userId); // Arayanın ekranı bağlantı kopunca kapanır
     },
 
     async accept(ws, callId) {
@@ -126,7 +139,8 @@ module.exports = ({ find, send, missed }) => {
       const call = calls.get(userId);
       if (!call) return;
       if (!call.active) {
-        unanswered(call, 'Bağlantı koptu');
+        // Aranan, çalma süresi dolmadan yeniden bağlanabilir
+        if (call.caller === userId) unanswered(call, 'Arama iptal edildi');
         return;
       }
       clearTimeout(call.lostTimer);

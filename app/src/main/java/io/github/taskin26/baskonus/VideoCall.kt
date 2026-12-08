@@ -3,6 +3,7 @@ package io.github.taskin26.baskonus
 import android.content.Context
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.net.ConnectivityManager
 import android.os.Build
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
@@ -36,8 +37,13 @@ import org.webrtc.VideoTrack
 sealed interface CallState {
     data object Idle : CallState
 
-    /** [callId] sunucu aramayı başlatınca dolar. */
-    data class Outgoing(val peerId: Int, val name: String, val callId: String? = null) : CallState
+    /** [callId] sunucu aramayı başlatınca dolar; [ringing] karşı telefon gerçekten çalınca true olur. */
+    data class Outgoing(
+        val peerId: Int,
+        val name: String,
+        val callId: String? = null,
+        val ringing: Boolean = false
+    ) : CallState
     data class Incoming(val peerId: Int, val name: String, val callId: String) : CallState
     data class Active(
         val peerId: Int,
@@ -74,6 +80,7 @@ class VideoCall(
         const val HEIGHT = 540
         const val FPS = 24
         const val MAX_VIDEO_BPS = 900_000
+        const val MAX_MOBILE_VIDEO_BPS = 450_000 // Mobil veride saatte ~0,5 GB
         const val CONNECT_TIMEOUT_MS = 30_000L
     }
 
@@ -172,7 +179,10 @@ class VideoCall(
             "call_ringing" -> if (current is CallState.Outgoing) {
                 _state.value = current.copy(callId = event.getString("callId"))
             }
+            "call_alerting" -> if (current is CallState.Outgoing) _state.value = current.copy(ringing = true)
             "call_incoming" -> {
+                send("call_alerting", arrayOf("callId" to event.getString("callId")))
+                if ((current as? CallState.Incoming)?.callId == event.getString("callId")) return
                 // Arama kaydı yalnızca sunucuda tektir; burada kalan eski bir görüşme kapanır
                 if (current != CallState.Idle) close()
                 _state.value = CallState.Incoming(event.getInt("id"), event.getString("from"), event.getString("callId"))
@@ -225,13 +235,15 @@ class VideoCall(
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
             continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
         }
+        val metered = context.getSystemService(ConnectivityManager::class.java).isActiveNetworkMetered
+        val maxBitrate = if (metered) MAX_MOBILE_VIDEO_BPS else MAX_VIDEO_BPS
         val pc = factory.createPeerConnection(config, Observer()) ?: return fail()
         connection = pc
         media?.let { local ->
             local.audioTrack?.let { pc.addTrack(it, listOf("call")) }
             local.videoTrack?.let { track ->
                 val sender = pc.addTrack(track, listOf("call"))
-                sender.parameters = sender.parameters.apply { encodings.forEach { it.maxBitrateBps = MAX_VIDEO_BPS } }
+                sender.parameters = sender.parameters.apply { encodings.forEach { it.maxBitrateBps = maxBitrate } }
             }
         }
         if ((state.value as? CallState.Active)?.caller == true) offer()

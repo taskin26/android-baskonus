@@ -21,7 +21,7 @@ class Ringer(private val context: Context) {
         stop()
         when (state) {
             is CallState.Incoming -> ring()
-            is CallState.Outgoing -> if (state.callId != null) {
+            is CallState.Outgoing -> if (state.ringing) {
                 ringback = runCatching { ToneGenerator(AudioManager.STREAM_VOICE_CALL, 70) }.getOrNull()
                     ?.apply { startTone(ToneGenerator.TONE_SUP_RINGTONE) }
             }
