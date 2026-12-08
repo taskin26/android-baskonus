@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -94,10 +95,13 @@ fun CallUi(call: VideoCall, onAccept: () -> Unit, onHangUp: () -> Unit) {
 
 @Composable
 private fun CallButton(icon: String, label: String, color: Color, onClick: () -> Unit) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(
+        Modifier.clip(RoundedCornerShape(16.dp)).clickable(role = Role.Button, onClick = onClick), // Yazısı da basılır
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
         Box(
-            Modifier.size(64.dp).clip(CircleShape).background(color)
-                .clickable(role = Role.Button, onClickLabel = label, onClick = onClick),
+            Modifier.size(64.dp).clip(CircleShape).background(color),
             contentAlignment = Alignment.Center
         ) { Text(icon, fontSize = 26.sp, color = Color.White) }
         Text(label, color = Color.White, style = MaterialTheme.typography.labelLarge.copy(shadow = TextShadow))
