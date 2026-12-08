@@ -208,7 +208,8 @@ class PttService : Service() {
         val reject = PendingIntent.getService(
             this, 4, Intent(this, PttService::class.java).setAction(ACTION_REJECT), flags
         )
-        val builder = NotificationCompat.Builder(this, CALL_CHANNEL_ID)
+        // Yalnızca gelen arama ekranın üstünde belirsin
+        val builder = NotificationCompat.Builder(this, if (state is CallState.Incoming) CALL_CHANNEL_ID else CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_mic)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setGroup("call") // Diğer bildirimlerin altına katlanmasın
