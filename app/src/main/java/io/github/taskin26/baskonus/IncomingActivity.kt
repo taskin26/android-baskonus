@@ -15,6 +15,7 @@ import androidx.lifecycle.lifecycleScope
 import io.github.taskin26.baskonus.ui.LockedTalkUi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 /**
@@ -43,7 +44,7 @@ class IncomingActivity : ComponentActivity() {
         setContent { key?.let { LockedTalkUi(repository, it, ::finish) } }
         lifecycleScope.launch {
             // Konuşma bitip bir süre sessiz kalınca kilit ekranına dön
-            repository.talk.collectLatest {
+            combine(repository.talk, repository.emojiEvent) { talk, _ -> talk }.collectLatest {
                 if (it is TalkState.Idle) {
                     delay(CLOSE_AFTER_MS)
                     finish()

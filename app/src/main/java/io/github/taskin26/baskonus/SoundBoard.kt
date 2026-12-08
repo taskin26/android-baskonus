@@ -39,6 +39,14 @@ enum class Sound(val label: String) {
     }
 }
 
+/** Dürtülünce çalan telsiz çağrısı: iki kez üç yükselen ton. */
+fun callTone(): ShortArray = Dsp.render(1.5) { t ->
+    val x = t % 0.75
+    val note = (x / 0.15).toInt()
+    if (note > 2) 0.0
+    else 0.75 * edges(x - note * 0.15, 0.15) * tanh(1.8 * sin(2 * PI * doubleArrayOf(880.0, 1175.0, 1568.0)[note] * t))
+}
+
 private fun edges(t: Double, length: Double) = max(0.0, min(1.0, min(t, length - t) / 0.02))
 
 private fun saw(hz: Double, t: Double) = 2 * ((hz * t) % 1.0) - 1

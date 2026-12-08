@@ -15,6 +15,7 @@ import androidx.core.net.toUri
 /** Konuşma gelince [IncomingActivity] ekranını öne getirme ve arka planda çalışma izinleri. */
 object LockScreen {
     // Xiaomi'nin kendi izinleri; Android'de karşılığı yok
+    private const val SCREEN_ON_MS = 8000L
     private const val XIAOMI_OP_SHOW_WHEN_LOCKED = 10020
     private const val XIAOMI_OP_BACKGROUND_START = 10021
 
@@ -63,15 +64,26 @@ object LockScreen {
         runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, uri)) }
     }
 
+    /** Bazı telefonlar ekranı yalnızca pencere açıldığı için yakmaz; ayrıca uyandırılır. */
+    @Suppress("DEPRECATION")
+    private fun wakeScreen(context: Context) {
+        context.getSystemService(PowerManager::class.java)
+            .newWakeLock(
+                PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP, "baskonus:incoming"
+            )
+            .acquire(SCREEN_ON_MS)
+    }
+
     /** Ayara göre konuşma ekranını öne getirir. */
-    fun bringToFront(context: Context, key: ConversationKey) {
+    fun bringToFront(context: Context, key: ConversationKey, onlyWhenLocked: Boolean = false) {
         val settings = context.repository.settings
         if (settings.bringToFront == BringToFront.NEVER || !canDrawOverlays(context)) return
         val screenOn = context.getSystemService(PowerManager::class.java).isInteractive
         val locked = context.getSystemService(KeyguardManager::class.java).isKeyguardLocked
         val inUse = screenOn && !locked
         if (!screenOn && !settings.turnScreenOn) return
-        if (inUse && (settings.bringToFront != BringToFront.ALWAYS || context.repository.mainVisible)) return
+        if (inUse && (onlyWhenLocked || settings.bringToFront != BringToFront.ALWAYS || context.repository.mainVisible)) return
+        if (!screenOn) wakeScreen(context)
         runCatching { context.startActivity(IncomingActivity.intent(context, key)) }
             .onFailure { Log.w("LockScreen", "Konuşma ekranı açılamadı", it) }
     }

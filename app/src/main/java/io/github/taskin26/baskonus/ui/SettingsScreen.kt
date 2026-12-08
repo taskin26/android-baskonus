@@ -88,6 +88,9 @@ fun SettingsScreen(repository: Repository, onBack: () -> Unit) {
         }
         if (bringToFront != BringToFront.NEVER) {
             SwitchRow("Ekran kapalıysa aç", null, settings.turnScreenOn) { settings.turnScreenOn = it }
+            SwitchRow(
+                "Emoji ve dürtme de ekranı açsın", null, settings.pokesOpenScreen
+            ) { settings.pokesOpenScreen = it }
         }
 
         ChoiceRow("Konuşmaları nasıl duyayım?", radioMode, RadioMode.entries, { it.label }, repository::setRadioMode)

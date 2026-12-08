@@ -15,8 +15,8 @@ android {
         applicationId = "io.github.taskin26.baskonus"
         minSdk = 26
         targetSdk = 36
-        versionCode = 12
-        versionName = "4.1.0"
+        versionCode = 13
+        versionName = "4.2.0"
         buildConfigField("String", "SERVER_URL", "\"$serverUrl\"")
         // Şifresiz bağlantı yalnızca yerel testte (http:// adresi verilirse) açılır
         manifestPlaceholders["cleartext"] = serverUrl.startsWith("http://").toString()

@@ -189,7 +189,7 @@ class Repository(context: Context) {
             }
             "emoji", "nudge" -> {
                 val poke = Poke(event.conversation(), event.getString("from"), event.optString("emoji").ifEmpty { null })
-                if (poke.emoji != null) showEmoji(poke.from, poke.emoji) else show("👉 ${poke.from} seni dürttü!")
+                if (poke.emoji != null) showEmoji(poke.from, poke.emoji) else showEmoji("${poke.from} seni dürttü!", "👉")
                 onPoke?.invoke(poke)
             }
             "notice" -> show(event.getString("text"))
@@ -252,6 +252,20 @@ class Repository(context: Context) {
         _radioMode.value = mode
         audio.radioMode = mode
         scope.launch { audio.playLocal(RadioEffect(mode).run { opening() + closing() }) } // Örnek duyulsun
+    }
+
+    private var shownEmoji = 0L
+
+    /** Emoji bir kez oynar; ekran kapalıyken geldiyse ekran açılınca. */
+    fun claimEmoji(event: EmojiEvent): Boolean {
+        val fresh = System.nanoTime() - event.id < TimeUnit.MINUTES.toNanos(1)
+        if (!fresh || shownEmoji == event.id) return false
+        shownEmoji = event.id
+        return true
+    }
+
+    fun playCallTone() {
+        if (talk.value is TalkState.Idle) scope.launch { audio.playLocal(callTone()) }
     }
 
     private fun showEmoji(from: String, emoji: String) {

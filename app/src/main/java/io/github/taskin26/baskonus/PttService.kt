@@ -13,6 +13,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.media.AudioAttributes
 import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.Network
@@ -22,6 +23,8 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.VibrationEffect
+import android.os.Vibrator
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -40,7 +43,8 @@ class PttService : Service() {
     companion object {
         private const val TAG = "PttService"
         private const val CHANNEL_ID = "connection_no_badge"
-        private const val POKE_CHANNEL_ID = "pokes"
+        private const val POKE_CHANNEL_ID = "pokes_own_sound"
+        private val POKE_VIBRATION = longArrayOf(0, 400, 150, 400, 150, 700)
         private const val EMOJI_CHANNEL_ID = "emojis"
         private const val POKE_NOTIFICATION_ID = 2
         private const val OLD_CHANNEL_ID = "connection"
@@ -95,8 +99,9 @@ class PttService : Service() {
         )
         notifications.createNotificationChannel(
             NotificationChannel(POKE_CHANNEL_ID, "Dürtmeler", NotificationManager.IMPORTANCE_HIGH).apply {
-                enableVibration(true)
-                vibrationPattern = longArrayOf(0, 400, 150, 400, 150, 700)
+                // Çağrı sesini ve titreşimi uygulama kendisi verir; telefonun kısık bipi yetmiyor
+                setSound(null, null)
+                enableVibration(false)
             }
         )
         notifications.createNotificationChannel(
@@ -104,7 +109,7 @@ class PttService : Service() {
         )
         repository.onPoke = ::onPoke
         // Var olan kanalın rozet ayarı değiştirilemediği için eski kanal silinir
-        runCatching { notifications.deleteNotificationChannel(OLD_CHANNEL_ID) }
+        for (old in listOf(OLD_CHANNEL_ID, "pokes")) runCatching { notifications.deleteNotificationChannel(old) }
         wakeLock = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "baskonus:connection")
             .apply { acquire() }
@@ -174,7 +179,12 @@ class PttService : Service() {
     }
 
     private fun onPoke(poke: Poke) {
-        // Emoji uygulama açıkken ekranda görünür; dürtme her durumda titretir
+        // Bildirim bazı telefonlarda ekranı kendisi yakar ve "kullanılıyor" sandırır; önce ekran açılmalı
+        if (repository.settings.pokesOpenScreen) {
+            LockScreen.bringToFront(this, poke.key, onlyWhenLocked = poke.emoji != null)
+        }
+        if (poke.emoji == null) alertForNudge()
+        // Emoji uygulama açıkken ekranda görünür
         if (poke.emoji != null && repository.mainVisible) return
         val open = PendingIntent.getActivity(
             this, 2, MainActivity.openIntent(this, poke.key),
@@ -189,7 +199,19 @@ class PttService : Service() {
             .setPriority(if (poke.emoji == null) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
             .build()
         getSystemService(NotificationManager::class.java).notify(POKE_NOTIFICATION_ID, notification)
-        if (poke.emoji == null) LockScreen.bringToFront(this, poke.key)
+    }
+
+    /** Telefon sessizse susar, titreşimdeyse yalnızca titrer, Rahatsız Etme açıksa hiçbir şey yapmaz. */
+    @Suppress("DEPRECATION")
+    private fun alertForNudge() {
+        val filter = getSystemService(NotificationManager::class.java).currentInterruptionFilter
+        val ringer = getSystemService(AudioManager::class.java).ringerMode
+        if (filter > NotificationManager.INTERRUPTION_FILTER_ALL || ringer == AudioManager.RINGER_MODE_SILENT) return
+        getSystemService(Vibrator::class.java).vibrate(
+            VibrationEffect.createWaveform(POKE_VIBRATION, -1),
+            AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).build()
+        )
+        if (ringer == AudioManager.RINGER_MODE_NORMAL) repository.playCallTone()
     }
 
     private fun notification(text: String): Notification {

@@ -1,5 +1,6 @@
 package io.github.taskin26.baskonus.ui
 
+import android.os.PowerManager
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
@@ -34,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -42,7 +44,9 @@ import io.github.taskin26.baskonus.RadioMode
 import io.github.taskin26.baskonus.Repository
 import io.github.taskin26.baskonus.Sound
 import io.github.taskin26.baskonus.Voice
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 private val QUICK_EMOJIS = listOf(
     "👍", "👎", "👌", "✌️", "🤞", "🤟", "🤙", "👋", "👏", "🙏", "💪", "🤝", "👊", "☝️", "👉", "❤️", "😂", "😍", "😘",
@@ -75,16 +79,21 @@ private object FullDuration : MotionDurationScale {
 
 /** Gelen ve gönderilen emoji ekranda büyüyerek yükselir. */
 @Composable
-fun EmojiOverlay(repository: Repository) {
+fun EmojiOverlay(repository: Repository, locked: Boolean = false) {
+    val context = LocalContext.current
+    val power = remember { context.getSystemService(PowerManager::class.java) }
     val event by repository.emojiEvent.collectAsStateWithLifecycle()
     val progress = remember { Animatable(1f) }
     LaunchedEffect(event?.id) {
-        // Ekran döndüğünde veya yeniden açıldığında eski emoji tekrar oynamasın
-        val age = event?.let { (System.nanoTime() - it.id) / 1_000_000 } ?: return@LaunchedEffect
-        if (age > 1500) return@LaunchedEffect
+        val arrived = event ?: return@LaunchedEffect
+        if (locked) { // Ekran yanıp görüntü oturmadan oynamasın
+            withTimeoutOrNull(5000) { while (!power.isInteractive) delay(50) }
+            delay(600)
+        }
+        if (!repository.claimEmoji(arrived)) return@LaunchedEffect
         progress.snapTo(0f)
         // Pil tasarrufu animasyonları kapatsa bile emoji görünsün
-        withContext(FullDuration) { progress.animateTo(1f, tween(2200)) }
+        withContext(FullDuration) { progress.animateTo(1f, tween(if (locked) 4000 else 2200)) }
     }
     val current = event ?: return
     if (progress.value >= 1f) return

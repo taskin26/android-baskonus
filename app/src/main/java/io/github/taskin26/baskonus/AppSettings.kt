@@ -24,6 +24,7 @@ class AppSettings(context: Context) {
         set(value) = prefs.edit { putString("radioMode", value.name) }
 
     var turnScreenOn by flag("turnScreenOn", true)
+    var pokesOpenScreen by flag("pokesOpenScreen", true)
     var startOnBoot by flag("startOnBoot", true)
     var volumeKeysTalk by flag("volumeKeysTalk", true)
     var busyWhenSilent by flag("busyWhenSilent", false)

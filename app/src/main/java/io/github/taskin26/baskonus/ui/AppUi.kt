@@ -76,7 +76,7 @@ fun LockedTalkUi(repository: Repository, key: ConversationKey, onClose: () -> Un
                 snapshot?.let {
                     TalkScreen(repository, it, key, repository::startTalking, locked = true, onBack = onClose)
                 }
-                EmojiOverlay(repository)
+                EmojiOverlay(repository, locked = true)
             }
         }
     }
