@@ -4,13 +4,16 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -30,8 +33,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.taskin26.baskonus.CallActivity
+import io.github.taskin26.baskonus.CallState
 import io.github.taskin26.baskonus.ConversationKey
 import io.github.taskin26.baskonus.Kind
 import io.github.taskin26.baskonus.Presence
@@ -147,29 +153,46 @@ fun AppUi(
                     .consumeWindowInsets(padding)
                     .imePadding()
             ) {
-                val data = snapshot
-                when {
-                    token == null && pendingReset != null -> ResetPasswordScreen(repository, pendingReset!!)
-                    token == null -> LoginScreen(repository)
-                    data == null -> LoadingScreen()
-                    screen == "settings" -> SettingsScreen(repository) { screen = "home" }
-                    screen == "profile" -> ProfileScreen(repository, data.me) { screen = "home" }
-                    conversation != null ->
-                        TalkScreen(repository, data, conversation, onTalk) { screen = "home" }
-                    else -> HomeScreen(
-                        repository = repository,
-                        data = data,
-                        tab = tab,
-                        onTab = { tab = it },
-                        onOpen = { screen = "${it.kind}:${it.id}" },
-                        onProfile = { screen = "profile" },
-                        onSettings = { screen = "settings" }
-                    )
+                Column(Modifier.fillMaxSize()) {
+                    ReturnToCall(repository)
+                    Box(Modifier.weight(1f)) {
+                        val data = snapshot
+                        when {
+                            token == null && pendingReset != null -> ResetPasswordScreen(repository, pendingReset!!)
+                            token == null -> LoginScreen(repository)
+                            data == null -> LoadingScreen()
+                            screen == "settings" -> SettingsScreen(repository) { screen = "home" }
+                            screen == "profile" -> ProfileScreen(repository, data.me) { screen = "home" }
+                            conversation != null ->
+                                TalkScreen(repository, data, conversation, onTalk) { screen = "home" }
+                            else -> HomeScreen(
+                                repository = repository,
+                                data = data,
+                                tab = tab,
+                                onTab = { tab = it },
+                                onOpen = { screen = "${it.kind}:${it.id}" },
+                                onProfile = { screen = "profile" },
+                                onSettings = { screen = "settings" }
+                            )
+                        }
+                    }
                 }
                 EmojiOverlay(repository)
             }
         }
     }
+}
+
+/** Görüntülü görüşme sürerken uygulamada gezinen kişi geri dönebilsin. */
+@Composable
+private fun ReturnToCall(repository: Repository) {
+    val call by repository.call.state.collectAsStateWithLifecycle()
+    if (call == CallState.Idle) return
+    val context = LocalContext.current
+    Button(
+        onClick = { context.startActivity(CallActivity.intent(context)) },
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+    ) { Text("📹 Görüşmeye dön") }
 }
 
 @Composable

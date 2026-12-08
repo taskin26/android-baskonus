@@ -211,6 +211,7 @@ class PttService : Service() {
         val builder = NotificationCompat.Builder(this, CALL_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_mic)
             .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setGroup("call") // Diğer bildirimlerin altına katlanmasın
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setContentIntent(open)
             .setOngoing(true)

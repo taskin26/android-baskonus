@@ -20,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -33,6 +34,8 @@ import org.webrtc.RendererCommon
 import org.webrtc.SurfaceViewRenderer
 
 private val AnswerGreen = Color(0xFF2E9E5B)
+/** Parlak görüntünün üstünde yazı okunsun. */
+private val TextShadow = Shadow(Color.Black, blurRadius = 8f)
 private val ButtonGray = Color(0xCC37423E)
 
 @Composable
@@ -64,7 +67,7 @@ fun CallUi(call: VideoCall, onAccept: () -> Unit, onHangUp: () -> Unit) {
             ) {
                 val style = if (active?.connected == true) MaterialTheme.typography.titleMedium
                 else MaterialTheme.typography.headlineLarge
-                Text(name, style = style, color = Color.White, textAlign = TextAlign.Center)
+                Text(name, style = style.copy(shadow = TextShadow), color = Color.White, textAlign = TextAlign.Center)
                 if (status.isNotEmpty()) Text(status, style = MaterialTheme.typography.titleMedium, color = Color.White)
             }
             Row(
@@ -79,7 +82,7 @@ fun CallUi(call: VideoCall, onAccept: () -> Unit, onHangUp: () -> Unit) {
                     CallState.Idle -> Unit
                     else -> {
                         CallButton(if (micOn) "🎤" else "🔇", if (micOn) "Sustur" else "Sesi aç", ButtonGray, call::toggleMic)
-                        CallButton(if (cameraOn) "📷" else "🚫", if (cameraOn) "Kapat" else "Kamera", ButtonGray, call::toggleCamera)
+                        CallButton(if (cameraOn) "📷" else "🚫", "Kamera", ButtonGray, call::toggleCamera)
                         CallButton("🔄", "Çevir", ButtonGray, call::switchCamera)
                         CallButton("✕", "Bitir", TalkingRed, onHangUp)
                     }
@@ -97,7 +100,7 @@ private fun CallButton(icon: String, label: String, color: Color, onClick: () ->
                 .clickable(role = Role.Button, onClickLabel = label, onClick = onClick),
             contentAlignment = Alignment.Center
         ) { Text(icon, fontSize = 26.sp, color = Color.White) }
-        Text(label, color = Color.White, style = MaterialTheme.typography.labelLarge)
+        Text(label, color = Color.White, style = MaterialTheme.typography.labelLarge.copy(shadow = TextShadow))
     }
 }
 
