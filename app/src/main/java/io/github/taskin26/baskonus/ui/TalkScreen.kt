@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -44,6 +45,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.taskin26.baskonus.CallActivity
 import io.github.taskin26.baskonus.ConversationKey
 import io.github.taskin26.baskonus.Kind
 import io.github.taskin26.baskonus.Presence
@@ -73,6 +75,7 @@ fun TalkScreen(
     val talk by repository.talk.collectAsStateWithLifecycle()
     var confirming by remember { mutableStateOf<String?>(null) }
     val voice by repository.voice.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     var havingFun by remember { mutableStateOf(false) }
     var addingMember by remember { mutableStateOf(false) }
 
@@ -138,6 +141,9 @@ fun TalkScreen(
                 Text(if (voice == Voice.NORMAL) "🎉 Eğlence" else voice.label)
             }
             if (contact != null) {
+                OutlinedButton(enabled = connected, onClick = {
+                    context.startActivity(CallActivity.startIntent(context, contact.person.id, contact.person.name))
+                }) { Text("📹 Ara") }
                 OutlinedButton(enabled = connected, onClick = { repository.nudge(key) }) { Text("👉 Dürt") }
             }
         }

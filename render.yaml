@@ -17,5 +17,9 @@ services:
         sync: false
       - key: MAIL_SECRET
         sync: false
+      - key: TURN_KEY_ID # Cloudflare Realtime TURN; görüntülü aramada mobil veri için
+        sync: false
+      - key: TURN_API_TOKEN
+        sync: false
       - key: ADMIN_PHONE # Şifre yenileme isteklerini yanıtlayacak üyenin numarası
         sync: false

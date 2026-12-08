@@ -23,16 +23,22 @@ const mailServer = http.createServer(async (req, res) => {
 });
 let nextPhone = 5000000000 + Math.floor(Math.random() * 9e8);
 
+const turnServer = http.createServer((req, res) => res.end(JSON.stringify({
+  iceServers: [{ urls: 'turn:ornek', username: 'u', credential: req.headers.authorization }]
+})));
+
 test.before(async () => {
+  await new Promise((r) => { turnServer.listen(18097, r); });
   await new Promise((r) => { mailServer.listen(18098, r); });
   proc = spawn(process.execPath, [`${__dirname}/index.js`], {
-    env: { ...process.env, PORT, MAIL_URL: 'http://127.0.0.1:18098', MAIL_SECRET: 'gizli', PUBLIC_URL: 'https://ornek', INVITE_CODE: INVITE, ADMIN_PHONE: ADMIN, ADMIN_RESET_CODE: 'yonetici-kodu-1', APK_BASE_URL: 'http://127.0.0.1:9/yok' }, stdio: ['ignore', 'pipe', 'inherit']
+    env: { ...process.env, PORT, MAIL_URL: 'http://127.0.0.1:18098', MAIL_SECRET: 'gizli', TURN_KEY_ID: 'k', TURN_API_TOKEN: 't', TURN_API_URL: 'http://127.0.0.1:18097', PUBLIC_URL: 'https://ornek', INVITE_CODE: INVITE, ADMIN_PHONE: ADMIN, ADMIN_RESET_CODE: 'yonetici-kodu-1', APK_BASE_URL: 'http://127.0.0.1:9/yok' }, stdio: ['ignore', 'pipe', 'inherit']
   });
   await once(proc.stdout, 'data');
 });
 test.after(() => {
   proc.kill();
   mailServer.close();
+  turnServer.close();
 });
 
 async function post(method, body = {}, token = '') {
@@ -79,7 +85,7 @@ async function connect(u) {
   };
   ws.json = (o) => ws.send(JSON.stringify(o));
   await once(ws, 'open');
-  ws.json({ type: 'auth', token: u.token });
+  ws.json({ type: 'auth', token: u.token, video: true });
   await ws.next('ready');
   return ws;
 }
@@ -333,6 +339,51 @@ test('emoji, dürtme, kod adı ve haftanın gevezesi', async () => {
   assert.deepEqual(top, { id: b.id, ms: 1000 });
   wa.close();
   wb.close();
+});
+
+test('görüntülü arama', async () => {
+  const [a, b, c] = [await user('Ali'), await user('Bora'), await user('Cem')];
+  await befriend(a, b);
+  await befriend(a, c);
+  const wa = await connect(a);
+  wa.json({ type: 'call_start', id: b.id });
+  assert.match((await wa.next('call_ended')).reason, /Çevrimdışı/);
+  await until(async () => (await b.api('state')).messages[0]?.emoji === '📹');
+
+  let wb = await connect(b);
+  const wc = await connect(c);
+  wc.json({ type: 'call_start', id: b.id });
+  assert.match((await wc.next('call_ended')).reason, /arayamazsın/); // kişi değil
+  wa.json({ type: 'call_start', id: b.id });
+  const { callId } = await wa.next('call_ringing');
+  assert.deepEqual(await wb.next('call_incoming'), { type: 'call_incoming', callId, id: a.id, from: 'Ali' });
+  wc.json({ type: 'call_start', id: a.id });
+  assert.match((await wc.next('call_ended')).reason, /Başka/);
+  wa.json({ type: 'call_signal', callId, data: { sdp: 'erken' } }); // kabulden önce iletilmez
+  wc.json({ type: 'call_accept', callId }); // başkası kabul edemez
+  wb.json({ type: 'call_accept', callId });
+  assert.deepEqual((await wb.next('call_accepted')).iceServers,
+    [{ urls: ['turn:ornek'], username: 'u', credential: 'Bearer t' }]);
+  await wa.next('call_accepted');
+  wa.json({ type: 'call_signal', callId, data: { sdp: 'x'.repeat(9000) } });
+  assert.equal((await wb.next('call_signal')).data.sdp.length, 9000);
+  wc.json({ type: 'talk_start', kind: 'user', id: a.id });
+  assert.equal((await wc.next('talk_granted')).missed, 1); // görüşmedekine ses kaydı kalır
+  wc.json({ type: 'talk_stop' });
+
+  wb.terminate(); // ağ değişimi görüşmeyi bitirmez
+  wb = await connect(b);
+  wb.json({ type: 'call_signal', callId, data: { ok: 1 } });
+  assert.equal((await wa.next('call_signal')).data.ok, 1);
+  wb.json({ type: 'call_end', callId });
+  assert.match((await wa.next('call_ended')).reason, /bitti/);
+
+  wa.json({ type: 'call_start', id: b.id });
+  const second = await wb.next('call_incoming');
+  await wa.next('call_ringing');
+  wb.json({ type: 'call_end', callId: second.callId });
+  assert.match((await wa.next('call_ended')).reason, /reddetti/);
+  for (const w of [wa, wb, wc]) w.close();
 });
 
 test('yarıda kopan dinleyiciye kayıt kalır, hesap silinir', async () => {

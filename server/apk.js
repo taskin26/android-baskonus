@@ -29,7 +29,7 @@ async function load(read) {
 const fromDisk = (name) => fs.readFile(path.join(__dirname, 'public', name));
 
 async function fromGitHub(name) {
-  const res = await fetch(`${BASE_URL}/${name}`, { signal: AbortSignal.timeout(10000) });
+  const res = await fetch(`${BASE_URL}/${name}`, { signal: AbortSignal.timeout(60000) });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return Buffer.from(await res.arrayBuffer());
 }
@@ -44,6 +44,19 @@ async function refresh() {
   checkedAt = Date.now();
 }
 
+// Render ücretsiz planda ayda 5 GB verir; yoğun günde indirmeler GitHub'a yönlendirilir
+const DAILY_LIMIT_BYTES = 300 * 1024 * 1024;
+let served = { day: '', bytes: 0 };
+
+/** Bu indirme sunucudan verilebilir mi? Verilemezse yönlendirilecek adresi döner. */
+function redirectFor(size) {
+  const day = new Date().toISOString().slice(0, 10);
+  if (served.day !== day) served = { day, bytes: 0 };
+  if (served.bytes + size > DAILY_LIMIT_BYTES) return `${BASE_URL}/bas-konus.apk`;
+  served.bytes += size;
+  return null;
+}
+
 module.exports = async () => {
   if (!cached || Date.now() - checkedAt > CACHE_MS) {
     pending ||= refresh().finally(() => { pending = null; });
@@ -51,3 +64,4 @@ module.exports = async () => {
   }
   return cached;
 };
+module.exports.redirectFor = redirectFor;

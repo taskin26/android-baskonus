@@ -10,6 +10,7 @@ const WebSocket = require('ws');
 const db = require('./db');
 const { Limiter } = require('./auth');
 const { isEmoji, displayName } = require('./emoji');
+const createCalls = require('./calls');
 
 const FRAME_BYTES = 164;
 const FRAME_MS = 20;
@@ -31,6 +32,13 @@ const groupTalks = new Map(); // groupId -> talk
 const send = (ws, payload) => {
   if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(payload));
 };
+
+const calls = createCalls({
+  find: (userId) => online.get(userId),
+  send,
+  missed: (callerId, calleeId) => storeEmoji(callerId, null, '📹', [calleeId])
+    .catch((err) => console.warn('Cevapsız arama yazılamadı:', err.message))
+});
 
 function presence(userId, availability) {
   if (!online.has(userId)) return 'offline';
@@ -82,6 +90,7 @@ async function startTalk(ws, { kind, id }) {
   const deny = (reason) => send(ws, { type: 'talk_denied', reason });
   const target = await resolveTarget(ws.user, kind, id);
   if (!target) return deny('Bu kişi veya grupla konuşamazsın');
+  if (calls.inCall(ws.user.id)) return deny('Görüntülü görüşmedesin');
   if (ws.hearing) return deny(`${displayName(ws.hearing.speaker.user)} konuşuyor`);
   const current = target.groupId && groupTalks.get(target.groupId);
   if (current) return deny(`${displayName(current.speaker.user)} konuşuyor`);
@@ -93,7 +102,8 @@ async function startTalk(ws, { kind, id }) {
   };
   for (const userId of target.recipients) {
     const peer = online.get(userId);
-    if (peer && peer.user.status === 'available' && !peer.hearing && !peer.talk) {
+    if (peer && peer.user.status === 'available' && !peer.hearing && !peer.talk &&
+        !calls.inCall(userId)) {
       talk.live.add(peer);
       peer.hearing = talk;
       send(peer, { type: 'hear_start', from: displayName(ws.user), ...target.conversation });
@@ -166,13 +176,17 @@ async function sendEmoji(ws, { kind, id, emoji }) {
       missed.push(userId);
     }
   }
-  if (!missed.length) return undefined;
+  if (missed.length) await storeEmoji(ws.user.id, target.groupId || null, emoji, missed);
+  return undefined;
+}
+
+async function storeEmoji(senderId, groupId, emoji, userIds) {
   await db.rows(`WITH m AS (
       INSERT INTO messages (sender_id, group_id, audio, duration_ms, emoji) VALUES ($1, $2, '', 0, $3) RETURNING id)
     INSERT INTO message_recipients (message_id, user_id)
     SELECT m.id, u.id FROM m, users u WHERE u.id = ANY($4)`,
-  [ws.user.id, target.groupId || null, emoji, missed]);
-  return refresh(missed);
+  [senderId, groupId, emoji, userIds]);
+  refresh(userIds);
 }
 
 /** Karşı tarafın telefonunu titretir; yalnızca birebir ve sınırlı sayıda. */
@@ -214,6 +228,7 @@ function disconnect(ws, api) {
   }
   if (online.get(ws.user.id) === ws) {
     online.delete(ws.user.id);
+    calls.disconnected(ws.user.id);
     announce(ws.user.id, api);
   }
 }
@@ -221,7 +236,8 @@ function disconnect(ws, api) {
 const announce = (userId, api) => api.relatedUserIds(userId).then(refresh)
   .catch((err) => console.warn('Durum duyurulamadı:', err.message));
 
-async function login(ws, token, api) {
+async function login(ws, { token, video }, api) {
+  ws.video = video === true; // Eski sürümler görüntülü aramayı bilmez
   const user = await api.authenticate(typeof token === 'string' ? token : '');
   if (ws.readyState !== WebSocket.OPEN) return;
   if (!user) {
@@ -242,7 +258,7 @@ async function login(ws, token, api) {
 }
 
 function attach(server, api) {
-  const wss = new WebSocket.Server({ server, path: '/ws', maxPayload: 4096 });
+  const wss = new WebSocket.Server({ server, path: '/ws', maxPayload: 32 * 1024 });
 
   wss.on('connection', (ws) => {
     Object.assign(ws, { user: null, talk: null, hearing: null, isAlive: true });
@@ -274,10 +290,16 @@ function attach(server, api) {
       }
       if (!message) return undefined;
       return enqueue(() => {
-        if (message.type === 'auth' && !ws.user) return login(ws, message.token, api);
+        if (message.type === 'auth' && !ws.user) return login(ws, message, api);
         if (!ws.user || ws.readyState !== WebSocket.OPEN) return undefined;
         if (message.type === 'talk_start') return startTalk(ws, message);
         if (message.type === 'talk_stop') return endTalk(ws);
+        if (message.type === 'call_start') {
+          return resolveTarget(ws.user, 'user', message.id).then((t) => calls.start(ws, message.id, Boolean(t)));
+        }
+        if (message.type === 'call_accept') return calls.accept(ws, message.callId);
+        if (message.type === 'call_end') return calls.hangUp(ws, message.callId);
+        if (message.type === 'call_signal') return calls.signal(ws, message);
         if (message.type === 'emoji') return sendEmoji(ws, message);
         if (message.type === 'nudge') return nudge(ws, message);
         return undefined;

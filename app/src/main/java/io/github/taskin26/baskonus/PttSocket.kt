@@ -111,7 +111,7 @@ class PttSocket(
     private inner class Events : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
             scope.launch {
-                if (webSocket === socket) send("auth", "token" to (token ?: return@launch))
+                if (webSocket === socket) send("auth", "token" to (token ?: return@launch), "video" to true)
             }
         }
 

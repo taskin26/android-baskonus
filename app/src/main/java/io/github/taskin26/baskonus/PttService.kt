@@ -46,6 +46,9 @@ class PttService : Service() {
         private const val POKE_CHANNEL_ID = "pokes_own_sound"
         private val POKE_VIBRATION = longArrayOf(0, 400, 150, 400, 150, 700)
         private const val EMOJI_CHANNEL_ID = "emojis"
+        private const val CALL_CHANNEL_ID = "calls"
+        private const val CALL_NOTIFICATION_ID = 3
+        private const val ACTION_REJECT = "reject"
         private const val POKE_NOTIFICATION_ID = 2
         private const val OLD_CHANNEL_ID = "connection"
         private const val NOTIFICATION_ID = 1
@@ -108,6 +111,19 @@ class PttService : Service() {
             NotificationChannel(EMOJI_CHANNEL_ID, "Emojiler", NotificationManager.IMPORTANCE_DEFAULT)
         )
         repository.onPoke = ::onPoke
+        notifications.createNotificationChannel(
+            NotificationChannel(CALL_CHANNEL_ID, "Görüntülü aramalar", NotificationManager.IMPORTANCE_HIGH).apply {
+                setSound(null, null) // Zili Ringer çalar
+                enableVibration(false)
+            }
+        )
+        val ringer = Ringer(this).also { ringer = it }
+        scope.launch {
+            repository.call.state.collect {
+                ringer.update(it)
+                showCall(it)
+            }
+        }
         // Var olan kanalın rozet ayarı değiştirilemediği için eski kanal silinir
         for (old in listOf(OLD_CHANNEL_ID, "pokes")) runCatching { notifications.deleteNotificationChannel(old) }
         wakeLock = getSystemService(PowerManager::class.java)
@@ -140,6 +156,10 @@ class PttService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_REJECT) {
+            repository.call.hangUp()
+            return START_NOT_STICKY
+        }
         if (intent?.action == ACTION_STOP) {
             getSystemService(ActivityManager::class.java).appTasks.forEach { it.finishAndRemoveTask() }
             stopSelf()
@@ -176,6 +196,37 @@ class PttService : Service() {
         talk is TalkState.Hearing -> "${talk.speaker} konuşuyor"
         talk is TalkState.Talking -> "Konuşuyorsun"
         else -> "Bağlı, dinlemede"
+    }
+
+    private var ringer: Ringer? = null
+
+    private fun showCall(state: CallState) {
+        val notifications = getSystemService(NotificationManager::class.java)
+        if (state == CallState.Idle) return notifications.cancel(CALL_NOTIFICATION_ID)
+        val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        val open = PendingIntent.getActivity(this, 3, CallActivity.intent(this), flags)
+        val reject = PendingIntent.getService(
+            this, 4, Intent(this, PttService::class.java).setAction(ACTION_REJECT), flags
+        )
+        val builder = NotificationCompat.Builder(this, CALL_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_mic)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setContentIntent(open)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+        if (state is CallState.Incoming) {
+            // Önce ekran, sonra bildirim; bkz. onPoke
+            LockScreen.openCall(this)
+            builder.setContentTitle(state.name).setContentText("📹 Görüntülü arıyor")
+                .setFullScreenIntent(open, true)
+                .addAction(0, "Reddet", reject)
+                .addAction(0, "Aç", PendingIntent.getActivity(this, 5, CallActivity.intent(this, accept = true), flags))
+        } else {
+            builder.setContentTitle("Görüntülü görüşme").setContentText("Dönmek için dokun")
+                .addAction(0, "Bitir", reject)
+        }
+        notifications.notify(CALL_NOTIFICATION_ID, builder.build())
     }
 
     private fun onPoke(poke: Poke) {
@@ -236,6 +287,9 @@ class PttService : Service() {
     override fun onDestroy() {
         scope.cancel()
         repository.onPoke = null
+        repository.call.hangUp()
+        ringer?.stop()
+        getSystemService(NotificationManager::class.java).cancel(CALL_NOTIFICATION_ID)
         unregisterReceiver(ringerReceiver)
         getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(networkCallback)
         repository.goOffline()

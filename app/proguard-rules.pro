@@ -1,0 +1,3 @@
+-keep class org.webrtc.** { *; }
+-keep class livekit.org.webrtc.** { *; }
+-dontwarn org.webrtc.**

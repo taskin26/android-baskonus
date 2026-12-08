@@ -110,6 +110,9 @@ class Repository(context: Context) {
     private var refreshAgain = false
     private var clipJob: Job? = null
 
+    /** Görüntülü arama. */
+    val call = VideoCall(context.applicationContext, scope, { type, params -> socket.send(type, *params) }, ::show)
+
     private fun onAudioReceived(frame: ByteArray) {
         if (hearing) audio.enqueue(frame)
     }
@@ -166,6 +169,7 @@ class Repository(context: Context) {
     fun networkChanged() = socket.reconnectNow()
 
     private fun onConnectionLost() {
+        call.onServerLost()
         _connected.value = false
         pendingStarts = 0
         hearing = false
@@ -174,7 +178,9 @@ class Repository(context: Context) {
     }
 
     private fun onEvent(event: JSONObject) {
-        when (event.optString("type")) {
+        val type = event.optString("type")
+        if (type.startsWith("call_")) return call.onEvent(type, event)
+        when (type) {
             "ready" -> {
                 _connected.value = true
                 refresh()
@@ -308,6 +314,7 @@ class Repository(context: Context) {
     fun startTalking(key: ConversationKey, sound: Sound? = null) {
         if (!connected.value) return show("Henüz bağlı değil")
         if (talk.value !is TalkState.Idle) return
+        if (call.state.value != CallState.Idle) return show("Görüntülü görüşmedesin")
         stopClip()
         if (settings.availableWhenTalking && snapshot.value?.me?.busy == true) setBusy(false)
         _talk.value = TalkState.Requesting(key, sound)
@@ -540,6 +547,7 @@ class Repository(context: Context) {
         if (token.value == null) return
         prefs.edit { remove("token") }
         stopClip()
+        call.hangUp()
         goOffline()
         refreshJob?.cancel()
         _token.value = null

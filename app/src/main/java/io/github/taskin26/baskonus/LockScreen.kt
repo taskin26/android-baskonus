@@ -74,6 +74,14 @@ object LockScreen {
             .acquire(SCREEN_ON_MS)
     }
 
+    /** Gelen aramayı öne getirir. İzin yoksa bildirim üzerinden açılır. */
+    fun openCall(context: Context) {
+        if (!canDrawOverlays(context)) return
+        if (!context.getSystemService(PowerManager::class.java).isInteractive) wakeScreen(context)
+        runCatching { context.startActivity(CallActivity.intent(context)) }
+            .onFailure { Log.w("LockScreen", "Arama ekranı açılamadı", it) }
+    }
+
     /** Ayara göre konuşma ekranını öne getirir. */
     fun bringToFront(context: Context, key: ConversationKey, onlyWhenLocked: Boolean = false) {
         val settings = context.repository.settings

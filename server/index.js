@@ -59,6 +59,12 @@ const server = http.createServer(async (req, res) => {
       res.end(kind === 'sifre' ? resetPage(code) : invitePage(valid ? code : null));
     } else if (req.url === '/bas-konus.apk') {
       const { apk, version } = await latestApk();
+      const elsewhere = latestApk.redirectFor(apk.length);
+      if (elsewhere) {
+        res.writeHead(302, { Location: elsewhere });
+        res.end();
+        return;
+      }
       res.writeHead(200, {
         'Content-Type': 'application/vnd.android.package-archive',
         'Content-Disposition': `attachment; filename="Bas-Konus-${version.versionName}.apk"`,

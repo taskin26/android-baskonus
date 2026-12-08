@@ -15,10 +15,12 @@ android {
         applicationId = "io.github.taskin26.baskonus"
         minSdk = 26
         targetSdk = 36
-        versionCode = 13
-        versionName = "4.2.0"
+        versionCode = 14
+        versionName = "5.0.0"
         buildConfigField("String", "SERVER_URL", "\"$serverUrl\"")
         // Şifresiz bağlantı yalnızca yerel testte (http:// adresi verilirse) açılır
+        // Emülatör testi x86_64 ister; telefonlar ARM kullanır
+        ndk { abiFilters += providers.gradleProperty("abis").get().split(",") }
         manifestPlaceholders["cleartext"] = serverUrl.startsWith("http://").toString()
     }
 
@@ -26,11 +28,14 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // Dağıtılacak APK kalıcı anahtarla ayrıca yeniden imzalanır
             signingConfig = signingConfigs.getByName("debug")
         }
     }
+
+    // Görüntü kitaplığı sıkıştırılmış kalsın, indirme küçük olsun
+    packaging { jniLibs { useLegacyPackaging = true } }
 
     buildFeatures {
         compose = true
@@ -53,5 +58,6 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    implementation("io.github.webrtc-sdk:android:144.7559.09")
     testImplementation("junit:junit:4.13.2")
 }
