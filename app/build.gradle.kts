@@ -15,8 +15,8 @@ android {
         applicationId = "io.github.taskin26.baskonus"
         minSdk = 26
         targetSdk = 36
-        versionCode = 17
-        versionName = "5.1.0"
+        versionCode = 18
+        versionName = "5.2.0"
         buildConfigField("String", "SERVER_URL", "\"$serverUrl\"")
         // Şifresiz bağlantı yalnızca yerel testte (http:// adresi verilirse) açılır
         // Emülatör testi x86_64 ister; telefonlar ARM kullanır

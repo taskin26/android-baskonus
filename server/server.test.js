@@ -335,6 +335,76 @@ test('kişiye kendi verdiğim ad', async () => {
   wb.close();
 });
 
+test('profil resmi ve doğum günü', async () => {
+  const [a, b, c] = [await user('Ayla'), await user('Bora'), await user('Can')];
+  await befriend(a, b);
+  const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8]), Buffer.alloc(500, 7)]).toString('base64');
+  await a.api('set_photo', { photo: jpeg });
+  await a.api('update_profile', { birthday: '04-23' });
+  const seen = (await b.api('state')).contacts.find((x) => x.id === a.id);
+  assert.ok(seen.photo > 0);
+  assert.equal(seen.birthday, '04-23');
+  assert.equal((await a.api('state')).me.birthday, '04-23');
+  assert.equal((await b.api('photo', { id: a.id })).photo, jpeg);
+  assert.equal((await post('photo', { id: a.id }, c.token)).status, 404); // Tanımayan göremez
+  assert.equal((await post('set_photo', { photo: Buffer.alloc(500).toString('base64') }, a.token)).status, 400);
+  for (const bad of ['02-30', '13-01', '1-1']) {
+    assert.equal((await post('update_profile', { birthday: bad }, a.token)).status, 400);
+  }
+  await a.api('set_photo', { photo: null });
+  await a.api('update_profile', { birthday: '' });
+  const after = (await b.api('state')).contacts.find((x) => x.id === a.id);
+  assert.equal(after.photo, undefined);
+  assert.equal(after.birthday, undefined);
+});
+
+test('gece sessiz saati', async () => {
+  const [a, b] = [await user('Sena'), await user('Tuna')];
+  await befriend(a, b);
+  const [wa, wb] = [await connect(a), await connect(b)];
+  wb.json({ type: 'quiet', on: true });
+  await until(async () => (await a.api('state')).contacts[0].presence === 'busy');
+  assert.equal((await talk(wa, 'user', b.id)).missed, 1);
+  wa.json({ type: 'nudge', id: b.id });
+  assert.match((await wa.next('notice')).text, /Sessiz/);
+  wb.json({ type: 'quiet', on: false });
+  await until(async () => (await a.api('state')).contacts[0].presence === 'online');
+  wa.close();
+  wb.close();
+});
+
+test('SOS', async () => {
+  const [a, b, c, d] = [await user('Ali'), await user('Banu'), await user('Cenk'), await user('Deniz')];
+  await befriend(a, b);
+  await befriend(a, c);
+  await befriend(a, d);
+  const [wa, wb, wd] = [await connect(a), await connect(b), await connect(d)];
+  wb.json({ type: 'quiet', on: true }); // Sessiz saat SOS'u durdurmaz
+  wa.json({ type: 'sos', ids: [b.id, c.id], lat: 41.01, lon: 28.97, acc: 12.4 });
+  const alarm = await wb.next('sos');
+  assert.deepEqual([alarm.fromId, alarm.lat, alarm.lon, alarm.acc, alarm.phone], [a.id, 41.01, 28.97, 12, '+90' + a.phone.slice(1)]);
+  assert.equal((await wa.next('sos_sent')).count, 2);
+  // Seçilmeyen kişiye gitmez; çevrimdışı olanın Kaçırılan listesine düşer
+  const missed = await until(async () => (await c.api('state')).messages.find((m) => m.emoji === '🆘'));
+  assert.equal(missed.senderId, a.id);
+  wa.json({ type: 'sos_location', lat: 41.02, lon: 28.98, acc: 5 });
+  assert.equal((await wb.next('sos_location')).lat, 41.02);
+  wb.json({ type: 'sos_seen', fromId: a.id });
+  assert.equal((await wa.next('sos_seen')).fromId, b.id);
+  // Sonradan bağlanan da alır
+  const wc = await connect(c);
+  assert.equal((await wc.next('sos')).lat, 41.02);
+  wa.json({ type: 'sos_cancel' });
+  await wb.next('sos_cancel');
+  await wc.next('sos_cancel');
+  assert.match((await wa.next('notice')).text, /iptal/);
+  await until(async () => !(await c.api('state')).messages.some((m) => m.emoji === '🆘'));
+  wd.json({ type: 'sos' }); // Kişi seçmezse herkese, ama Deniz'in tek kişisi Ali
+  assert.equal((await wd.next('sos_sent')).count, 1);
+  assert.equal((await wa.next('sos')).fromId, d.id);
+  for (const w of [wa, wb, wc, wd]) w.close();
+});
+
 test('grup konuşması', async () => {
   const [a, b, c, d] = [await user('Ali'), await user('Bora'), await user('Cem'), await user('Derya')];
   await befriend(a, b);

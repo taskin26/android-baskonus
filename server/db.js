@@ -19,6 +19,11 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS emoji TEXT;
 -- En son ne zaman bağlıydı ve telefonun durumu (sürüm, pil kısıtı); bağlantı sorunlarını bulmak için
 ALTER TABLE users ADD COLUMN IF NOT EXISTS last_seen TIMESTAMPTZ;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS device TEXT;
+-- Profil resmi (küçük JPEG); photo_v her değişince artar, telefon önbelleği yenilensin
+ALTER TABLE users ADD COLUMN IF NOT EXISTS photo BYTEA;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS photo_v INT NOT NULL DEFAULT 0;
+-- Doğum günü yalnızca ay ve gün: "04-23"
+ALTER TABLE users ADD COLUMN IF NOT EXISTS birthday TEXT;
 -- status: accepted | outgoing (istek gönderdim) | incoming (bana istek geldi) | blocked
 CREATE TABLE IF NOT EXISTS contacts (
   user_id INT NOT NULL REFERENCES users ON DELETE CASCADE,

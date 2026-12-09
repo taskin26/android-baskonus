@@ -37,6 +37,7 @@ import io.github.taskin26.baskonus.BringToFront
 import io.github.taskin26.baskonus.BuildConfig
 import io.github.taskin26.baskonus.LockScreen
 import io.github.taskin26.baskonus.RadioMode
+import io.github.taskin26.baskonus.Relation
 import io.github.taskin26.baskonus.Repository
 import io.github.taskin26.baskonus.VendorGuide
 
@@ -105,6 +106,72 @@ fun SettingsScreen(repository: Repository, onBack: () -> Unit) {
         }
         SwitchRow("Konuşunca Müsait ol", null, settings.availableWhenTalking) { settings.availableWhenTalking = it }
 
+        Section("Gece sessiz saatleri")
+        var quiet by remember { mutableStateOf(settings.quietEnabled) }
+        var quietStart by remember { mutableIntStateOf(settings.quietStart) }
+        var quietEnd by remember { mutableIntStateOf(settings.quietEnd) }
+        SwitchRow(
+            "Sessiz saatler", "Bu saatlerde gelen sesler ve emojiler çalmaz, Kaçırılanlar'a düşer. SOS ve görüntülü arama yine çalar.",
+            quiet
+        ) {
+            quiet = it
+            settings.quietEnabled = it
+            repository.updateQuiet()
+        }
+        if (quiet) {
+            val times = (0 until 48).map { it * 30 }
+            ChoiceRow("Başlangıç", quietStart, times, ::clock) {
+                quietStart = it
+                settings.quietStart = it
+                repository.updateQuiet()
+            }
+            ChoiceRow("Bitiş", quietEnd, times, ::clock) {
+                quietEnd = it
+                settings.quietEnd = it
+                repository.updateQuiet()
+            }
+        }
+
+        Section("Acil durum (SOS)")
+        val snapshot by repository.snapshot.collectAsStateWithLifecycle()
+        val contacts = snapshot?.contacts.orEmpty().filter { it.relation == Relation.ACCEPTED }
+        var sosIds by remember { mutableStateOf(settings.sosIds) }
+        val chosen = contacts.filter { it.person.id in sosIds }
+        val recipients = if (chosen.isEmpty()) "Bütün kişilerin (${contacts.size})" else chosen.joinToString { it.person.name }
+        var pickingSos by remember { mutableStateOf(false) }
+        var sending by remember { mutableStateOf(false) }
+        ListItem(
+            headlineContent = { Text("SOS kimlere gitsin?") },
+            supportingContent = { Text(recipients) },
+            trailingContent = { Text("▾") },
+            modifier = Modifier.clickable { pickingSos = true }
+        )
+        HorizontalDivider()
+        ListItem(
+            headlineContent = { Text("🆘 SOS gönder", color = MaterialTheme.colorScheme.error) },
+            supportingContent = {
+                Text("Seçtiğin kişilerde, telefon sessizde olsa bile alarm çalar ve konumun gider.")
+            },
+            modifier = Modifier.clickable { sending = true }
+        )
+        HorizontalDivider()
+        if (pickingSos) {
+            PickPeopleDialog(
+                title = "SOS kimlere gitsin?",
+                confirm = "Kaydet",
+                people = contacts,
+                header = { Text("Kimseyi seçmezsen bütün kişilerine gider.", style = MaterialTheme.typography.bodySmall) },
+                initial = sosIds.toSet(),
+                allowEmpty = true,
+                onClose = { pickingSos = false }
+            ) { ids ->
+                sosIds = ids
+                settings.sosIds = ids
+                null
+            }
+        }
+        if (sending) SosDialog(repository, recipients) { sending = false }
+
         Section("Başlangıç")
         SwitchRow("Telefon açılınca otomatik çalış", null, settings.startOnBoot) { settings.startOnBoot = it }
 
@@ -115,6 +182,8 @@ fun SettingsScreen(repository: Repository, onBack: () -> Unit) {
         )
     }
 }
+
+private fun clock(minutes: Int) = String.format(java.util.Locale.ROOT, "%02d:%02d", minutes / 60, minutes % 60)
 
 @Composable
 private fun Section(title: String) = Text(

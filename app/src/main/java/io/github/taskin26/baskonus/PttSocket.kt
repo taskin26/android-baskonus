@@ -21,7 +21,8 @@ class PttSocket(
     private val onEvent: (JSONObject) -> Unit,
     private val onLost: () -> Unit,
     private val onAudio: (ByteArray) -> Unit,
-    private val device: () -> JSONObject = { JSONObject() }
+    private val device: () -> JSONObject = { JSONObject() },
+    private val quiet: () -> Boolean = { false }
 ) {
     private companion object {
         const val KEEPALIVE_MS = 5 * 60 * 1000L
@@ -112,7 +113,7 @@ class PttSocket(
     private inner class Events : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
             scope.launch {
-                if (webSocket === socket) send("auth", "token" to (token ?: return@launch), "video" to true, "device" to device())
+                if (webSocket === socket) send("auth", "token" to (token ?: return@launch), "video" to true, "device" to device(), "quiet" to quiet())
             }
         }
 

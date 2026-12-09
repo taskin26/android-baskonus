@@ -33,6 +33,20 @@ sealed interface TalkState {
 /** Ekranda uçuşan emoji; aynı emoji art arda gelince de yeniden görünsün diye [id] taşır. */
 data class EmojiEvent(val id: Long, val from: String, val emoji: String)
 
+/** Bir yakının gönderdiği acil durum alarmı. */
+data class SosAlert(
+    val fromId: Int,
+    val from: String,
+    val phone: String,
+    val at: Long,
+    val lat: Double?,
+    val lon: Double?,
+    val accuracy: Int?
+)
+
+/** Benim gönderdiğim SOS: kaç kişiye gitti, kimler gördü. */
+data class MySos(val count: Int? = null, val seenBy: List<String> = emptyList(), val at: Long = System.currentTimeMillis())
+
 /** Karşı taraftan gelen dürtme veya emoji. */
 data class Poke(val key: ConversationKey, val from: String, val emoji: String?)
 
@@ -67,7 +81,8 @@ class Repository(context: Context) {
                 .put("version", BuildConfig.VERSION_NAME)
                 .put("brand", Build.MANUFACTURER)
                 .put("battery", LockScreen.isBatteryUnrestricted(context))
-        }
+        },
+        quiet = { quietNow().also { sentQuiet = it } }
     )
     private val audio = AudioEngine(scope, ::onAudioCaptured)
 
@@ -122,6 +137,15 @@ class Repository(context: Context) {
     private var refreshAgain = false
     private var clipJob: Job? = null
 
+    /** Profil resimleri. */
+    val photos = Photos(context.applicationContext, scope) { id ->
+        try {
+            api.call("photo", token.value, "id" to id).getString("photo")
+        } catch (e: ApiException) {
+            if (e.code == 404) null else throw e
+        }
+    }
+
     /** Görüntülü arama. */
     val call = VideoCall(
         context.applicationContext, scope, { type, params -> socket.send(type, *params) }, ::show, ::nameOf
@@ -133,6 +157,97 @@ class Repository(context: Context) {
 
     private fun onAudioCaptured(frame: ByteArray) {
         if (talking) socket.sendAudio(frame)
+    }
+
+    // --- Gece sessiz saatleri ---
+
+    private var sentQuiet: Boolean? = null
+
+    /** Ayarlardaki sessiz saatlerin içinde miyiz? */
+    fun quietNow(): Boolean {
+        if (!settings.quietEnabled) return false
+        val now = java.util.Calendar.getInstance().let { it.get(java.util.Calendar.HOUR_OF_DAY) * 60 + it.get(java.util.Calendar.MINUTE) }
+        val (start, end) = settings.quietStart to settings.quietEnd
+        return if (start <= end) now in start until end else now >= start || now < end
+    }
+
+    /** Sessiz saat başladıysa ya da bittiyse sunucuya bildirir; servis dakikada bir çağırır. */
+    fun updateQuiet() {
+        val quiet = quietNow()
+        if (!connected.value || quiet == sentQuiet) return
+        socket.send("quiet", "on" to quiet)
+        sentQuiet = quiet
+    }
+
+    // --- Acil durum ---
+
+    private val _sosAlerts = MutableStateFlow<List<SosAlert>>(emptyList())
+    /** Gelen ve henüz "Gördüm" denmemiş SOS'lar. */
+    val sosAlerts = _sosAlerts.asStateFlow()
+    private val _mySos = MutableStateFlow<MySos?>(null)
+    val mySos = _mySos.asStateFlow()
+    /** Servis, SOS gelince ekranı açmak için dinler. */
+    var onSos: ((SosAlert) -> Unit)? = null
+
+    fun sendSos(location: android.location.Location?) {
+        if (!connected.value) return show("Bağlantı yok, SOS gönderilemedi. Gerekirse 112'yi ara")
+        val ids = org.json.JSONArray(settings.sosIds)
+        val params = mutableListOf<Pair<String, Any>>("ids" to ids)
+        location?.let { params += listOf("lat" to it.latitude, "lon" to it.longitude, "acc" to it.accuracy.toDouble()) }
+        socket.send("sos", *params.toTypedArray())
+        _mySos.value = MySos()
+    }
+
+    fun updateSosLocation(location: android.location.Location) {
+        if (_mySos.value == null) return
+        socket.send("sos_location", "lat" to location.latitude, "lon" to location.longitude, "acc" to location.accuracy.toDouble())
+    }
+
+    fun cancelSos() {
+        socket.send("sos_cancel")
+        _mySos.value = null
+    }
+
+    /** Sunucu SOS'u 30 dakika tutar; daha eskiyse ekranda yeni SOS gönderilebilsin. */
+    fun expireMySos() {
+        if (_mySos.value?.let { System.currentTimeMillis() - it.at > 30 * 60_000 } == true) _mySos.value = null
+    }
+
+    /** "Gördüm": alarm susar, gönderen gördüğümü bilir. */
+    fun acknowledgeSos(fromId: Int) {
+        if (connected.value) socket.send("sos_seen", "fromId" to fromId)
+        _sosAlerts.value = _sosAlerts.value.filter { it.fromId != fromId }
+    }
+
+    private fun onSosEvent(type: String, event: JSONObject) {
+        val fromId = event.getInt("fromId")
+        fun JSONObject.location(old: SosAlert?) = if (has("lat")) Triple(getDouble("lat"), getDouble("lon"), optInt("acc").takeIf { has("acc") && !isNull("acc") })
+        else Triple(old?.lat, old?.lon, old?.accuracy)
+        when (type) {
+            "sos" -> {
+                val (lat, lon, acc) = event.location(null)
+                val alert = SosAlert(
+                    fromId, nameOf(fromId, event.getString("from")), event.getString("phone"),
+                    event.getLong("at"), lat, lon, acc
+                )
+                _sosAlerts.value = _sosAlerts.value.filter { it.fromId != fromId } + alert
+                onSos?.invoke(alert)
+            }
+            "sos_location" -> _sosAlerts.value = _sosAlerts.value.map {
+                if (it.fromId != fromId) it
+                else event.location(it).let { (lat, lon, acc) -> it.copy(lat = lat, lon = lon, accuracy = acc) }
+            }
+            "sos_cancel" -> {
+                if (_sosAlerts.value.any { it.fromId == fromId }) {
+                    show("${nameOf(fromId, event.getString("from"))}: yanlış alarm, SOS iptal edildi")
+                }
+                _sosAlerts.value = _sosAlerts.value.filter { it.fromId != fromId }
+            }
+            "sos_sent" -> _mySos.value = (_mySos.value ?: MySos()).copy(count = event.getInt("count"))
+            "sos_seen" -> _mySos.value = _mySos.value?.let {
+                it.copy(seenBy = it.seenBy + nameOf(fromId, event.getString("from")))
+            }
+        }
     }
 
     // --- Adlar ---
@@ -216,9 +331,11 @@ class Repository(context: Context) {
     private fun onEvent(event: JSONObject) {
         val type = event.optString("type")
         if (type.startsWith("call_")) return call.onEvent(type, event)
+        if (type.startsWith("sos")) return onSosEvent(type, event)
         when (type) {
             "ready" -> {
                 _connected.value = true
+                updateQuiet()
                 refresh()
             }
             "refresh" -> refresh()

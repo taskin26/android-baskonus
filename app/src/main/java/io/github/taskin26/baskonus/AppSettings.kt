@@ -34,6 +34,28 @@ class AppSettings(context: Context) {
     /** Bildirimdeki Kapat'a basıldı; uygulama açılana kadar kendiliğinden bağlanılmaz. */
     var stoppedByUser by flag("stoppedByUser", false)
 
+    /** Gece sessiz saatleri; dakika cinsinden, örneğin 23:00 = 1380. */
+    var quietEnabled by flag("quietEnabled", false)
+    var quietStart: Int
+        get() = prefs.getInt("quietStart", 23 * 60)
+        set(value) = prefs.edit { putInt("quietStart", value) }
+    var quietEnd: Int
+        get() = prefs.getInt("quietEnd", 7 * 60)
+        set(value) = prefs.edit { putInt("quietEnd", value) }
+
+    /** SOS kimlere gitsin; boşsa bütün kişilerime. */
+    var sosIds: List<Int>
+        get() = prefs.getString("sosIds", "").orEmpty().split(',').mapNotNull { it.toIntOrNull() }
+        set(value) = prefs.edit { putString("sosIds", value.joinToString(",")) }
+
+    /** Doğum günü bildirimi bugün gösterildi mi ("2026-12-09"). Kutlananlar: "2026-12-09:3,5". */
+    var birthdayNotified: String?
+        get() = prefs.getString("birthdayNotified", null)
+        set(value) = prefs.edit { putString("birthdayNotified", value) }
+    var birthdayCelebrated: String?
+        get() = prefs.getString("birthdayCelebrated", null)
+        set(value) = prefs.edit { putString("birthdayCelebrated", value) }
+
     /** Meşgul durumunu sessiz mod yüzünden uygulama mı açtı? */
     var busyBySilentMode by flag("busyBySilentMode", false)
 

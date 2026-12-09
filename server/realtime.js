@@ -1,9 +1,12 @@
 /**
  * Canlı konuşma. İstemci önce {type:'auth', token} gönderir.
  * İstemciden: talk_start {kind:'user'|'group', id}, talk_stop, keepalive, ikili ses çerçeveleri
- *             emoji {kind, id, emoji}, nudge {id}
+ *             emoji {kind, id, emoji}, nudge {id}, quiet {on}
+ *             sos {ids?, lat?, lon?, acc?}, sos_location {lat, lon, acc}, sos_cancel, sos_seen {fromId}
  * Sunucudan:  emoji {from, kind, id, emoji}, nudge {from, kind, id}, ready, auth_failed, refresh, talk_granted {live, missed}, talk_denied {reason},
  *             talk_ended {reason}, notice {text}, hear_start {from, kind, id, name}, hear_end
+ *             sos {from, fromId, phone, at, lat?, lon?, acc?}, sos_location {fromId, ...}, sos_cancel {from, fromId},
+ *             sos_sent {count}, sos_seen {from, fromId}
  * Ses: 20 ms'lik IMA ADPCM çerçeveleri (4 bayt başlık + 160 bayt, 16 kHz mono).
  */
 const WebSocket = require('ws');
@@ -25,6 +28,10 @@ const AUTH_TIMEOUT_MS = 10 * 1000;
 const emojiLimit = new Limiter(60, 10 * 60 * 1000);
 const nudgePairs = new Limiter(1, 15 * 1000);
 const nudgeLimit = new Limiter(20, 60 * 60 * 1000);
+const sosLimit = new Limiter(3, 10 * 60 * 1000);
+const SOS_KEEP_MS = 30 * 60 * 1000; // Bu süre içinde bağlanan alıcıya SOS yine ulaşır
+
+const sosAlerts = new Map(); // gönderenin id'si -> açık SOS
 
 const online = new Map(); // userId -> ws
 const groupTalks = new Map(); // groupId -> talk
@@ -41,9 +48,13 @@ const calls = createCalls({
 });
 
 function presence(userId, availability) {
-  if (!online.has(userId)) return 'offline';
-  return availability === 'busy' ? 'busy' : 'online';
+  const ws = online.get(userId);
+  if (!ws) return 'offline';
+  return availability === 'busy' || ws.quiet ? 'busy' : 'online';
 }
+
+/** Meşgul değil ve gece sessiz saatinde değil. */
+const available = (ws) => ws.user.status === 'available' && !ws.quiet;
 
 function refresh(userIds) {
   for (const id of new Set(userIds)) {
@@ -102,7 +113,7 @@ async function startTalk(ws, { kind, id }) {
   };
   for (const userId of target.recipients) {
     const peer = online.get(userId);
-    if (peer && peer.user.status === 'available' && !peer.hearing && !peer.talk &&
+    if (peer && available(peer) && !peer.hearing && !peer.talk &&
         !calls.inCall(userId)) {
       talk.live.add(peer);
       peer.hearing = talk;
@@ -170,7 +181,7 @@ async function sendEmoji(ws, { kind, id, emoji }) {
   const missed = [];
   for (const userId of target.recipients) {
     const peer = online.get(userId);
-    if (peer && peer.user.status === 'available') {
+    if (peer && available(peer)) {
       send(peer, { type: 'emoji', from: displayName(ws.user), fromId: ws.user.id, ...target.conversation, emoji });
     } else {
       missed.push(userId);
@@ -197,12 +208,112 @@ async function nudge(ws, { id }) {
   const peer = online.get(id);
   if (!peer) return notice('Çevrimdışı, dürtülemedi');
   if (peer.user.status !== 'available') return notice('Meşgul, dürtülemedi');
+  if (peer.quiet) return notice('Sessiz saatinde, dürtülemedi');
   const pair = `${ws.user.id}:${id}`;
   if (nudgePairs.blocked(pair) || nudgeLimit.blocked(ws.user.id)) return notice('Az önce dürttün, biraz bekle');
   nudgePairs.add(pair);
   nudgeLimit.add(ws.user.id);
   send(peer, { type: 'nudge', from: displayName(ws.user), fromId: ws.user.id, ...target.conversation });
   return notice('Dürttün 👉');
+}
+
+// --- Acil durum ---
+
+function cleanLocation({ lat, lon, acc }) {
+  const ok = (v, max) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= max;
+  if (!ok(lat, 90) || !ok(lon, 180)) return {};
+  return { lat, lon, acc: ok(acc, 100000) ? Math.round(Math.abs(acc)) : null };
+}
+
+const sosPayload = (alert) => ({
+  type: 'sos', from: alert.from, fromId: alert.fromId, phone: alert.phone, at: alert.at,
+  ...(alert.lat !== undefined && { lat: alert.lat, lon: alert.lon, acc: alert.acc })
+});
+
+/** Sessiz saat ve meşgul durumuna bakmadan seçilen kişilere alarm gönderir. */
+async function sendSos(ws, message) {
+  const notice = (text) => send(ws, { type: 'notice', text });
+  if (sosLimit.blocked(ws.user.id)) return notice('Az önce SOS gönderdin, biraz bekle');
+  const contacts = (await db.rows(`SELECT peer_id FROM contacts WHERE user_id = $1 AND status = 'accepted'`,
+    [ws.user.id])).map((r) => r.peer_id);
+  const chosen = Array.isArray(message.ids) ? contacts.filter((id) => message.ids.includes(id)) : [];
+  const targets = chosen.length ? chosen : contacts;
+  if (!targets.length) return notice('SOS gidecek kimse yok, önce kişi ekle');
+  sosLimit.add(ws.user.id);
+  const alert = {
+    fromId: ws.user.id, from: displayName(ws.user), phone: ws.user.phone, at: Date.now(),
+    recipients: new Set(targets), seen: new Set(), messageId: null, ...cleanLocation(message)
+  };
+  sosAlerts.set(ws.user.id, alert);
+  setTimeout(() => { if (sosAlerts.get(alert.fromId) === alert) sosAlerts.delete(alert.fromId); }, SOS_KEEP_MS).unref();
+  const offline = [];
+  for (const id of targets) {
+    const peer = online.get(id);
+    if (peer) send(peer, sosPayload(alert));
+    else offline.push(id);
+  }
+  send(ws, { type: 'sos_sent', count: targets.length });
+  // Çevrimdışı olanların Kaçırılan listesinde de görünsün
+  if (offline.length) {
+    const [row] = await db.rows(`WITH m AS (
+        INSERT INTO messages (sender_id, audio, duration_ms, emoji) VALUES ($1, '', 0, '🆘') RETURNING id),
+      r AS (INSERT INTO message_recipients (message_id, user_id)
+        SELECT m.id, u.id FROM m, users u WHERE u.id = ANY($2))
+      SELECT id FROM m`, [ws.user.id, offline]);
+    alert.messageId = row.id;
+    refresh(offline);
+  }
+  return undefined;
+}
+
+function updateSos(ws, message) {
+  const alert = sosAlerts.get(ws.user.id);
+  const location = cleanLocation(message);
+  if (!alert || location.lat === undefined) return;
+  Object.assign(alert, location);
+  for (const id of alert.recipients) {
+    const peer = online.get(id);
+    if (peer) send(peer, { type: 'sos_location', fromId: alert.fromId, ...location });
+  }
+}
+
+/** "Yanlışlıkla bastım": herkesin alarmı susar. */
+async function cancelSos(ws) {
+  const alert = sosAlerts.get(ws.user.id);
+  if (!alert) return;
+  sosAlerts.delete(ws.user.id);
+  for (const id of alert.recipients) {
+    const peer = online.get(id);
+    if (peer) send(peer, { type: 'sos_cancel', from: alert.from, fromId: alert.fromId });
+  }
+  if (alert.messageId) {
+    await db.rows('DELETE FROM messages WHERE id = $1', [alert.messageId]);
+    refresh([...alert.recipients]);
+  }
+  send(ws, { type: 'notice', text: 'SOS iptal edildi, herkese yanlış alarm olduğu bildirildi' });
+}
+
+/** Alıcı alarmı gördü; gönderen kimin gördüğünü bilsin. */
+function sosSeen(ws, { fromId }) {
+  const alert = sosAlerts.get(fromId);
+  if (!alert || !alert.recipients.has(ws.user.id) || alert.seen.has(ws.user.id)) return;
+  alert.seen.add(ws.user.id);
+  const sender = online.get(fromId);
+  if (sender) send(sender, { type: 'sos_seen', from: displayName(ws.user), fromId: ws.user.id });
+}
+
+/** Bağlanınca henüz görmediği SOS varsa ona da gider. */
+function deliverPendingSos(ws) {
+  for (const alert of sosAlerts.values()) {
+    if (alert.recipients.has(ws.user.id) && !alert.seen.has(ws.user.id)) send(ws, sosPayload(alert));
+  }
+}
+
+function setQuiet(ws, on, api) {
+  const quiet = on === true;
+  if (ws.quiet === quiet) return;
+  ws.quiet = quiet;
+  announce(ws.user.id, api);
 }
 
 function relayAudio(ws, data) {
@@ -248,8 +359,9 @@ function deviceText(device) {
     .filter(Boolean).join(' · ');
 }
 
-async function login(ws, { token, video, device }, api) {
+async function login(ws, { token, video, device, quiet }, api) {
   ws.video = video === true; // Eski sürümler görüntülü aramayı bilmez
+  ws.quiet = quiet === true;
   const user = await api.authenticate(typeof token === 'string' ? token : '');
   if (ws.readyState !== WebSocket.OPEN) return;
   if (!user) {
@@ -268,6 +380,7 @@ async function login(ws, { token, video, device }, api) {
   send(ws, { type: 'ready' });
   if (api.seen) api.seen(user.id, deviceText(device)).catch((err) => console.warn('Son görülme yazılamadı:', err.message));
   calls.connected(user.id);
+  deliverPendingSos(ws);
   announce(user.id, api);
 }
 
@@ -275,7 +388,7 @@ function attach(server, api) {
   const wss = new WebSocket.Server({ server, path: '/ws', maxPayload: 32 * 1024 });
 
   wss.on('connection', (ws) => {
-    Object.assign(ws, { user: null, talk: null, hearing: null, isAlive: true });
+    Object.assign(ws, { user: null, talk: null, hearing: null, isAlive: true, quiet: false });
     let queue = Promise.resolve(); // Komutlar geliş sırasıyla işlenir
     let queued = 0;
     const enqueue = (fn) => {
@@ -317,6 +430,11 @@ function attach(server, api) {
         if (message.type === 'call_signal') return calls.signal(ws, message);
         if (message.type === 'emoji') return sendEmoji(ws, message);
         if (message.type === 'nudge') return nudge(ws, message);
+        if (message.type === 'quiet') return setQuiet(ws, message.on, api);
+        if (message.type === 'sos') return sendSos(ws, message);
+        if (message.type === 'sos_location') return updateSos(ws, message);
+        if (message.type === 'sos_cancel') return cancelSos(ws);
+        if (message.type === 'sos_seen') return sosSeen(ws, message);
         return undefined;
       });
     });

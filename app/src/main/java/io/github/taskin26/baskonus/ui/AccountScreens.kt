@@ -1,12 +1,17 @@
 package io.github.taskin26.baskonus.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -14,6 +19,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -38,7 +45,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.taskin26.baskonus.Me
 import io.github.taskin26.baskonus.PttService
 import io.github.taskin26.baskonus.Repository
+import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun Field(
@@ -261,6 +271,7 @@ fun ProfileScreen(repository: Repository, me: Me, onBack: () -> Unit) {
     ) {
         TextButton(onClick = onBack) { Text("‹ Geri") }
         Text("Profilim", style = MaterialTheme.typography.headlineMedium)
+        ProfilePhoto(repository, me)
         Text(me.phone, style = MaterialTheme.typography.titleMedium)
         Field("Adın veya lakabın", name, { name = it })
         Button(
@@ -268,6 +279,7 @@ fun ProfileScreen(repository: Repository, me: Me, onBack: () -> Unit) {
             onClick = { repository.action("update_profile", "name" to name) }
         ) { Text("Adı kaydet") }
         CodeEmojiPicker(me.emoji) { repository.action("update_profile", "emoji" to it) }
+        BirthdayField(repository, me.birthday)
         Field("Kurtarma e-postası", email, { email = it }, KeyboardType.Email)
         Text("Şifreni unutursan yenileme bağlantısı bu adrese gelir.", style = MaterialTheme.typography.bodySmall)
         Button(
@@ -304,6 +316,77 @@ fun ProfileScreen(repository: Repository, me: Me, onBack: () -> Unit) {
         }
     }
     if (deleting) DeleteAccountDialog(repository) { deleting = false }
+}
+
+/** Fotoğraf seçici izin istemez; seçilen resim küçültülüp gönderilir. */
+@Composable
+private fun ProfilePhoto(repository: Repository, me: Me) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        busy = true
+        scope.launch {
+            val photo = withContext(Dispatchers.Default) { repository.photos.encode(context, uri) }
+            repository.show(
+                if (photo == null) "Bu fotoğraf açılamadı" else repository.perform("set_photo", "photo" to photo) ?: "Fotoğraf kaydedildi"
+            )
+            busy = false
+        }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Avatar(repository, me.id, me.photo, me.name, size = 96.dp)
+        Column {
+            Button(enabled = !busy, onClick = {
+                pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            }) { Text(if (me.photo > 0) "Fotoğrafı değiştir" else "Fotoğraf ekle") }
+            if (me.photo > 0) TextButton(enabled = !busy, onClick = {
+                scope.launch { repository.show(repository.perform("set_photo", "photo" to null) ?: "Fotoğraf kaldırıldı") }
+            }) { Text("Kaldır") }
+        }
+    }
+}
+
+private val Months = listOf(
+    "Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"
+)
+
+/** Yalnızca gün ve ay; doğum günü gelince yakınlarına hatırlatılır. */
+@Composable
+private fun BirthdayField(repository: Repository, birthday: String?) {
+    var month by remember(birthday) { mutableStateOf(birthday?.take(2)?.toIntOrNull()) }
+    var day by remember(birthday) { mutableStateOf(birthday?.takeLast(2)?.toIntOrNull()) }
+    val value = if (month != null && day != null) String.format(Locale.ROOT, "%02d-%02d", month, day) else null
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Doğum günün", style = MaterialTheme.typography.titleMedium)
+        Text("O gün yakınlarına hatırlatılır. Yılı sorulmaz.", style = MaterialTheme.typography.bodySmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Picker(day?.toString() ?: "Gün", (1..31).map { it.toString() }) { day = it + 1 }
+            Picker(month?.let { Months[it - 1] } ?: "Ay", Months) { month = it + 1 }
+            Button(enabled = value != birthday, onClick = {
+                repository.action("update_profile", "birthday" to value.orEmpty())
+            }) { Text("Kaydet") }
+        }
+        if (birthday != null) TextButton(onClick = {
+            day = null
+            month = null
+            repository.action("update_profile", "birthday" to "")
+        }) { Text("Doğum gününü sil") }
+    }
+}
+
+@Composable
+private fun Picker(label: String, options: List<String>, onSelect: (Int) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        OutlinedButton(onClick = { open = true }) { Text("$label ▾") }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.heightIn(max = 320.dp)) {
+            options.forEachIndexed { index, option ->
+                DropdownMenuItem(text = { Text(option) }, onClick = { open = false; onSelect(index) })
+            }
+        }
+    }
 }
 
 @Composable

@@ -82,6 +82,14 @@ object LockScreen {
             .onFailure { Log.w("LockScreen", "Arama ekranı açılamadı", it) }
     }
 
+    /** Gelen SOS'u ayar ne olursa olsun öne getirir; izin yoksa bildirimden açılır. */
+    fun openSos(context: Context) {
+        if (!context.getSystemService(PowerManager::class.java).isInteractive) wakeScreen(context)
+        if (!canDrawOverlays(context)) return
+        runCatching { context.startActivity(SosActivity.intent(context)) }
+            .onFailure { Log.w("LockScreen", "SOS ekranı açılamadı", it) }
+    }
+
     /** Ayara göre konuşma ekranını öne getirir. */
     fun bringToFront(context: Context, key: ConversationKey, onlyWhenLocked: Boolean = false) {
         val settings = context.repository.settings

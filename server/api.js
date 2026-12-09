@@ -54,12 +54,26 @@ function cleanEmail(value) {
   if (email.length > 100 || !/^[^\s@,;<>"]+@[^\s@,;<>"]+\.[a-z]{2,}$/.test(email)) fail(400, 'E-posta adresi geçersiz');
   return email;
 }
+const MAX_PHOTO_BYTES = 80 * 1024;
+/** "04-23" biçiminde; boşsa null. */
+function cleanBirthday(value) {
+  if (!value) return null;
+  const text = String(value);
+  const match = /^(\d{2})-(\d{2})$/.exec(text);
+  const date = match && new Date(Date.UTC(2024, Number(match[1]) - 1, Number(match[2])));
+  if (!date || date.getUTCMonth() !== Number(match[1]) - 1 || date.getUTCDate() !== Number(match[2])) {
+    fail(400, 'Doğum günü geçersiz');
+  }
+  return text;
+}
 const cleanPhone = (value) => normalizePhone(value) || fail(400, 'Telefon numarası geçersiz');
 
 async function authenticate(token) {
   if (!token) return null;
   const [user] = await db.rows(
-    'SELECT id, phone, name, status, email, emoji FROM users WHERE token_hash = $1', [sha256(token)]);
+    `SELECT id, phone, name, status, email, emoji, birthday,
+      CASE WHEN photo IS NULL THEN 0 ELSE photo_v END AS photo
+     FROM users WHERE token_hash = $1`, [sha256(token)]);
   return user || null;
 }
 
@@ -225,12 +239,13 @@ const authed = {
   async state(user) {
     const [contacts, groups, members, messages, resets, talkers] = await Promise.all([
       db.rows(`SELECT u.id, u.name, u.emoji, u.phone, u.status AS availability, c.status AS relation, c.nickname,
-        u.last_seen, u.device
+        u.last_seen, u.device, CASE WHEN u.photo IS NULL THEN 0 ELSE u.photo_v END AS photo, u.birthday
         FROM contacts c JOIN users u ON u.id = c.peer_id
         WHERE c.user_id = $1 AND c.status <> 'blocked' ORDER BY lower(u.name)`, [user.id]),
       db.rows(`SELECT g.id, g.name FROM groups g JOIN group_members m ON m.group_id = g.id
         WHERE m.user_id = $1 ORDER BY lower(g.name)`, [user.id]),
-      db.rows(`SELECT m.group_id, u.id, u.name, u.emoji, u.status AS availability, u.last_seen, u.device
+      db.rows(`SELECT m.group_id, u.id, u.name, u.emoji, u.status AS availability, u.last_seen, u.device,
+        CASE WHEN u.photo IS NULL THEN 0 ELSE u.photo_v END AS photo, u.birthday
         FROM group_members m JOIN users u ON u.id = m.user_id
         WHERE m.group_id IN (SELECT group_id FROM group_members WHERE user_id = $1)
         ORDER BY lower(u.name)`, [user.id]),
@@ -257,6 +272,8 @@ const authed = {
         name: displayName(u),
         presence,
         ...(presence === 'offline' && u.last_seen && { lastSeen: u.last_seen.getTime() }),
+        ...(u.photo && { photo: u.photo }),
+        ...(u.birthday && { birthday: u.birthday }),
         // Yönetici, çevrimdışı kalanların nedenini görebilsin
         ...(admin && u.device && { device: u.device })
       };
@@ -273,7 +290,8 @@ const authed = {
         nickname: c.nickname,
         // Kabul edilmeden karşı tarafın adı ve çevrimiçi durumu gösterilmez
         ...(c.relation === 'outgoing' && { name: c.phone }),
-        ...(c.relation !== 'accepted' && { presence: 'offline', lastSeen: undefined, device: undefined })
+        ...(c.relation !== 'accepted' &&
+          { presence: 'offline', lastSeen: undefined, device: undefined, photo: undefined, birthday: undefined })
       })),
       groups: groups.map((g) => ({
         ...g,
@@ -293,9 +311,33 @@ const authed = {
     if (!['available', 'busy'].includes(status)) fail(400, 'Geçersiz durum');
     const emoji = body.emoji === undefined ? user.emoji : body.emoji || null;
     if (emoji && !isEmoji(emoji)) fail(400, 'Geçersiz emoji');
-    await db.rows('UPDATE users SET name = $1, status = $2, emoji = $3 WHERE id = $4', [name, status, emoji, user.id]);
-    realtime.updateUser(user.id, { name, status, emoji });
+    const birthday = body.birthday === undefined ? user.birthday : cleanBirthday(body.birthday);
+    await db.rows('UPDATE users SET name = $1, status = $2, emoji = $3, birthday = $4 WHERE id = $5',
+      [name, status, emoji, birthday, user.id]);
+    realtime.updateUser(user.id, { name, status, emoji, birthday });
     realtime.refresh([user.id, ...(await relatedUserIds(user.id))]);
+  },
+
+  /** Profil resmini değiştirir; boş gelirse siler. Telefon resmi küçültüp JPEG olarak yollar. */
+  async set_photo(user, body) {
+    let photo = null;
+    if (body.photo) {
+      photo = Buffer.from(String(body.photo), 'base64');
+      if (photo.length < 100 || photo.length > MAX_PHOTO_BYTES || photo[0] !== 0xff || photo[1] !== 0xd8) {
+        fail(400, 'Fotoğraf kullanılamadı, başka bir fotoğraf dene');
+      }
+    }
+    await db.rows('UPDATE users SET photo = $1, photo_v = photo_v + 1 WHERE id = $2', [photo, user.id]);
+    realtime.refresh([user.id, ...(await relatedUserIds(user.id))]);
+  },
+
+  /** Kişi listemdeki ya da gruplarımdaki birinin profil resmi. */
+  async photo(user, body) {
+    const id = cleanId(body.id);
+    if (id !== user.id && !(await relatedUserIds(user.id)).includes(id)) fail(404, 'Fotoğraf yok');
+    const [row] = await db.rows('SELECT photo FROM users WHERE id = $1 AND photo IS NOT NULL', [id]);
+    if (!row) fail(404, 'Fotoğraf yok');
+    return { photo: row.photo.toString('base64') };
   },
 
   /** Kurtarma e-postasını değiştirir ve adrese bilgi postası yollar. */

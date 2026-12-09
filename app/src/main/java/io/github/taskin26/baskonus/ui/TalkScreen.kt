@@ -98,7 +98,8 @@ fun TalkScreen(
                 TextButton(onClick = { confirming = "leave" }) { Text("Ayrıl") }
             }
         }
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(8.dp))
+        contact?.let { Avatar(repository, it.person.id, it.person.photo, it.person.name, size = 72.dp) }
         Text(
             contact?.person?.name ?: group!!.name,
             style = MaterialTheme.typography.headlineMedium,

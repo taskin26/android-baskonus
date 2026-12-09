@@ -16,14 +16,29 @@ enum class Relation { ACCEPTED, INCOMING, OUTGOING }
 enum class Kind(val wire: String) { USER("user"), GROUP("group") }
 
 data class ConversationKey(val kind: Kind, val id: Int)
-data class Me(val id: Int, val name: String, val phone: String, val busy: Boolean, val email: String?, val emoji: String?)
+data class Me(
+    val id: Int,
+    val name: String,
+    val phone: String,
+    val busy: Boolean,
+    val email: String?,
+    val emoji: String?,
+    /** Profil resminin sürümü; 0 ise resim yok. */
+    val photo: Int = 0,
+    /** "04-23" */
+    val birthday: String? = null
+)
 /** [lastSeen]: çevrimdışıysa en son ne zaman bağlıydı. [device]: yalnızca yöneticiye gelir. */
 data class Person(
     val id: Int,
     val name: String,
     val presence: Presence,
     val lastSeen: Long? = null,
-    val device: String? = null
+    val device: String? = null,
+    /** Profil resminin sürümü; 0 ise resim yok. */
+    val photo: Int = 0,
+    /** "04-23" */
+    val birthday: String? = null
 )
 /**
  * [person].name ekranda gösterilen addır: benim verdiğim ad, yoksa rehberdeki ad, yoksa kişinin kendi adı.
@@ -125,7 +140,9 @@ private fun JSONObject.toPerson() = Person(
         else -> Presence.OFFLINE
     },
     lastSeen = optLong("lastSeen").takeIf { it > 0 },
-    device = textOrNull("device")
+    device = textOrNull("device"),
+    photo = optInt("photo"),
+    birthday = textOrNull("birthday")
 )
 
 /**
@@ -153,7 +170,9 @@ fun parseSnapshot(json: JSONObject) = Snapshot(
             phone = it.getString("phone"),
             busy = it.getString("status") == "busy",
             email = it.textOrNull("email"),
-            emoji = it.textOrNull("emoji")
+            emoji = it.textOrNull("emoji"),
+            photo = it.optInt("photo"),
+            birthday = it.textOrNull("birthday")
         )
     },
     contacts = json.getJSONArray("contacts").map {
@@ -197,3 +216,11 @@ fun parseSnapshot(json: JSONObject) = Snapshot(
         ResetRequest(it.getInt("id"), it.getString("name"), it.getString("phone"))
     }.orEmpty()
 )
+
+/** Bugün doğum günü olan kişiler ve grup arkadaşları (ben hariç). */
+fun Snapshot.birthdaysToday(): List<Person> {
+    val today = java.text.SimpleDateFormat("MM-dd", java.util.Locale.ROOT).format(java.util.Date())
+    return (contacts.filter { it.relation == Relation.ACCEPTED }.map { it.person } + groups.flatMap { it.members })
+        .filter { it.id != me.id && it.birthday == today }
+        .distinctBy { it.id }
+}

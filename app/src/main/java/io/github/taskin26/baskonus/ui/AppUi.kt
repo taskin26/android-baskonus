@@ -71,7 +71,7 @@ private val DarkColors = darkColorScheme(
 val TalkingRed = Color(0xFFC62828)
 
 @Composable
-private fun AppTheme(content: @Composable () -> Unit) =
+internal fun AppTheme(content: @Composable () -> Unit) =
     MaterialTheme(colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors, content = content)
 
 /** Kilit ekranının üstünde gösterilen konuşma ekranı. */
@@ -198,13 +198,13 @@ private fun ReturnToCall(repository: Repository) {
 }
 
 @Composable
-fun PresenceDot(presence: Presence) {
+fun PresenceDot(presence: Presence, modifier: Modifier = Modifier.size(12.dp)) {
     val color = when (presence) {
         Presence.ONLINE -> Color(0xFF2E9E5B)
         Presence.BUSY -> Color(0xFFE08A00)
         Presence.OFFLINE -> Color(0xFF9AA5A1)
     }
-    Box(Modifier.size(12.dp).background(color, CircleShape))
+    Box(modifier.background(color, CircleShape))
 }
 
 /** "Çevrimdışı · 3 saat önce"; yöneticiye telefonun durumu da yazılır. */

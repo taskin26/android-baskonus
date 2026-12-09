@@ -33,6 +33,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -48,6 +50,11 @@ class PttService : Service() {
         private const val EMOJI_CHANNEL_ID = "emojis"
         private const val CALL_CHANNEL_ID = "calls"
         private const val CALL_NOTIFICATION_ID = 3
+        private const val SOS_CHANNEL_ID = "sos"
+        private const val SOS_NOTIFICATION_ID = 4
+        private const val BIRTHDAY_NOTIFICATION_ID = 5
+        /** Kimse "Gördüm" demezse alarm bu kadar çalar, bildirim kalır. */
+        private const val SOS_RING_MS = 5 * 60_000L
         private const val ACTION_REJECT = "reject"
         private const val POKE_NOTIFICATION_ID = 2
         private const val OLD_CHANNEL_ID = "connection"
@@ -124,6 +131,32 @@ class PttService : Service() {
                 enableVibration(false)
             }
         )
+        notifications.createNotificationChannel(
+            NotificationChannel(SOS_CHANNEL_ID, "Acil durum (SOS)", NotificationManager.IMPORTANCE_HIGH).apply {
+                setSound(null, null) // Alarmı SosAlarm çalar
+                enableVibration(false)
+            }
+        )
+        repository.onSos = { LockScreen.openSos(this) }
+        val sosAlarm = SosAlarm(this).also { sosAlarm = it }
+        scope.launch {
+            repository.sosAlerts.collectLatest { alerts ->
+                showSos(alerts)
+                if (alerts.isEmpty()) return@collectLatest sosAlarm.stop()
+                sosAlarm.start()
+                delay(SOS_RING_MS)
+                sosAlarm.stop()
+            }
+        }
+        scope.launch { // Gece sessiz saati başlayınca ve bitince
+            while (true) {
+                repository.updateQuiet()
+                delay(30_000)
+            }
+        }
+        scope.launch {
+            repository.snapshot.collect { it?.let(::notifyBirthdays) }
+        }
         val ringer = Ringer(this).also { ringer = it }
         scope.launch {
             repository.call.state.collect {
@@ -219,6 +252,47 @@ class PttService : Service() {
     }
 
     private var ringer: Ringer? = null
+    private var sosAlarm: SosAlarm? = null
+
+    private fun showSos(alerts: List<SosAlert>) {
+        val notifications = getSystemService(NotificationManager::class.java)
+        val alert = alerts.lastOrNull() ?: return notifications.cancel(SOS_NOTIFICATION_ID)
+        val open = PendingIntent.getActivity(
+            this, 6, SosActivity.intent(this), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val notification = NotificationCompat.Builder(this, SOS_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_mic)
+            .setContentTitle("🆘 ${alert.from} acil durum bildirdi!")
+            .setContentText("Görmek için dokun")
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setContentIntent(open)
+            .setFullScreenIntent(open, true)
+            .setOngoing(true)
+            .build()
+        notifications.notify(SOS_NOTIFICATION_ID, notification)
+    }
+
+    /** Günde bir kez, sabah 9'dan sonra. */
+    private fun notifyBirthdays(snapshot: Snapshot) {
+        val now = java.util.Calendar.getInstance()
+        val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).format(now.time)
+        if (now.get(java.util.Calendar.HOUR_OF_DAY) < 9 || repository.settings.birthdayNotified == today) return
+        val people = snapshot.birthdaysToday()
+        if (people.isEmpty()) return
+        repository.settings.birthdayNotified = today
+        val open = PendingIntent.getActivity(
+            this, 7, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(this, EMOJI_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_mic)
+            .setContentTitle("🎂 Bugün doğum günü")
+            .setContentText(people.joinToString { it.name } + " — kutlamayı unutma!")
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .build()
+        getSystemService(NotificationManager::class.java).notify(BIRTHDAY_NOTIFICATION_ID, notification)
+    }
 
     private fun showCall(state: CallState) {
         val notifications = getSystemService(NotificationManager::class.java)
@@ -310,6 +384,9 @@ class PttService : Service() {
         running = false
         scope.cancel()
         repository.onPoke = null
+        repository.onSos = null
+        sosAlarm?.stop()
+        getSystemService(NotificationManager::class.java).cancel(SOS_NOTIFICATION_ID)
         repository.call.hangUp()
         ringer?.stop()
         getSystemService(NotificationManager::class.java).cancel(CALL_NOTIFICATION_ID)

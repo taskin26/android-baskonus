@@ -6,7 +6,7 @@ const { invitePage, resetPage } = require('./pages');
 const latestApk = require('./apk');
 
 const PORT = process.env.PORT || 8080;
-const MAX_BODY_BYTES = 16 * 1024;
+const MAX_BODY_BYTES = 128 * 1024; // Profil resmi sığsın
 
 for (const name of ['DATABASE_URL', 'INVITE_CODE']) {
   if (!process.env[name]?.trim()) {

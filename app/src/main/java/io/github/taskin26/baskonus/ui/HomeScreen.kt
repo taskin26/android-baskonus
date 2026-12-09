@@ -55,6 +55,7 @@ import io.github.taskin26.baskonus.Repository
 import io.github.taskin26.baskonus.ResetRequest
 import io.github.taskin26.baskonus.Snapshot
 import io.github.taskin26.baskonus.TalkState
+import io.github.taskin26.baskonus.birthdaysToday
 import kotlinx.coroutines.launch
 
 @Composable
@@ -100,6 +101,7 @@ fun HomeScreen(
         }
         newVersion?.let { UpdateBanner(repository, it) }
         SetupTip(repository, data.me.email != null, onSettings, onProfile)
+        BirthdayBanner(repository, data)
         data.resetRequests.firstOrNull()?.let { ResetRequestCard(repository, it) }
         (talk as? TalkState.Hearing)?.let { hearing ->
             Button(
@@ -200,6 +202,40 @@ private fun ContactsTab(repository: Repository, data: Snapshot, onOpen: (Convers
     if (adding) AddContactDialog(repository) { adding = false }
 }
 
+/** Bugün doğum günü olanlar; "Kutla" birebir pasta emojisi gönderir. */
+@Composable
+private fun BirthdayBanner(repository: Repository, data: Snapshot) {
+    val today = remember { java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).format(java.util.Date()) }
+    var celebrated by remember {
+        mutableStateOf(
+            repository.settings.birthdayCelebrated?.takeIf { it.startsWith("$today:") }
+                ?.substringAfter(':')?.split(',')?.mapNotNull { it.toIntOrNull() }?.toSet().orEmpty()
+        )
+    }
+    val mine = data.me.birthday == today.substring(5)
+    val people = data.birthdaysToday().filter { it.id !in celebrated }
+    if (!mine && people.isEmpty()) return
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (mine) Text("🎉 Doğum günün kutlu olsun!", style = MaterialTheme.typography.titleMedium)
+            people.forEach { person ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("🎂 Bugün doğum günü: ${person.name}", Modifier.weight(1f))
+                    val isContact = data.contacts.any { it.person.id == person.id && it.relation == Relation.ACCEPTED }
+                    if (isContact) TextButton(onClick = {
+                        repository.sendEmoji(ConversationKey(Kind.USER, person.id), "🎂")
+                        celebrated = celebrated + person.id
+                        repository.settings.birthdayCelebrated = "$today:" + celebrated.joinToString(",")
+                    }) { Text("Kutla 🎉") }
+                }
+            }
+        }
+    }
+}
+
 /** Rehber izni yoksa, kişileri rehberdeki adlarıyla göstermeyi önerir. */
 @Composable
 private fun PhoneBookTip(repository: Repository) {
@@ -267,7 +303,9 @@ private fun ContactRow(repository: Repository, contact: Contact, onOpen: (Conver
     val id = contact.person.id
     when (contact.relation) {
         Relation.ACCEPTED -> ListItem(
-            leadingContent = { PresenceDot(contact.person.presence) },
+            leadingContent = {
+                Avatar(repository, id, contact.person.photo, contact.person.name, presence = contact.person.presence)
+            },
             headlineContent = { Text(contact.person.name) },
             supportingContent = {
                 // Rehberdeki adla görünüyorsa kişinin kendi adı da yazılsın
@@ -411,10 +449,12 @@ fun PickPeopleDialog(
     confirm: String,
     people: List<Contact>,
     header: @Composable () -> Unit = {},
+    initial: Set<Int> = emptySet(),
+    allowEmpty: Boolean = false,
     onClose: () -> Unit,
     onConfirm: suspend (List<Int>) -> String?
 ) {
-    var selected by remember { mutableStateOf(emptySet<Int>()) }
+    var selected by remember { mutableStateOf(initial) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     AlertDialog(
@@ -441,7 +481,7 @@ fun PickPeopleDialog(
         },
         confirmButton = {
             TextButton(
-                enabled = selected.isNotEmpty(),
+                enabled = allowEmpty || selected.isNotEmpty(),
                 onClick = {
                     scope.launch {
                         error = onConfirm(selected.toList())
