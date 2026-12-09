@@ -106,7 +106,7 @@ async function startTalk(ws, { kind, id }) {
         !calls.inCall(userId)) {
       talk.live.add(peer);
       peer.hearing = talk;
-      send(peer, { type: 'hear_start', from: displayName(ws.user), ...target.conversation });
+      send(peer, { type: 'hear_start', from: displayName(ws.user), fromId: ws.user.id, ...target.conversation });
     } else {
       talk.missed.add(userId);
     }
@@ -171,7 +171,7 @@ async function sendEmoji(ws, { kind, id, emoji }) {
   for (const userId of target.recipients) {
     const peer = online.get(userId);
     if (peer && peer.user.status === 'available') {
-      send(peer, { type: 'emoji', from: displayName(ws.user), ...target.conversation, emoji });
+      send(peer, { type: 'emoji', from: displayName(ws.user), fromId: ws.user.id, ...target.conversation, emoji });
     } else {
       missed.push(userId);
     }
@@ -201,7 +201,7 @@ async function nudge(ws, { id }) {
   if (nudgePairs.blocked(pair) || nudgeLimit.blocked(ws.user.id)) return notice('Az önce dürttün, biraz bekle');
   nudgePairs.add(pair);
   nudgeLimit.add(ws.user.id);
-  send(peer, { type: 'nudge', from: displayName(ws.user), ...target.conversation });
+  send(peer, { type: 'nudge', from: displayName(ws.user), fromId: ws.user.id, ...target.conversation });
   return notice('Dürttün 👉');
 }
 

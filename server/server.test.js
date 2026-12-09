@@ -314,6 +314,27 @@ test('son görülme ve yöneticiye telefon durumu', async () => {
   assert.equal(c.lastSeen, undefined);
 });
 
+test('kişiye kendi verdiğim ad', async () => {
+  const [a, b, c] = [await user('Ahmet'), await user('Emriye'), await user('Cem')];
+  await a.api('add_contact', { phone: b.phone, nickname: '  Annem  ' });
+  await b.api('accept_contact', { id: a.id });
+  const mine = async () => (await a.api('state')).contacts.find((x) => x.id === b.id);
+  assert.deepEqual([(await mine()).nickname, (await mine()).realName], ['Annem', 'Emriye']);
+  assert.equal((await b.api('state')).contacts[0].nickname, null); // Karşı taraf görmez
+  await a.api('set_nickname', { id: b.id, nickname: 'Anneciğim' });
+  assert.equal((await mine()).nickname, 'Anneciğim');
+  await a.api('set_nickname', { id: b.id, nickname: '' });
+  assert.equal((await mine()).nickname, null);
+  assert.equal((await post('set_nickname', { id: c.id, nickname: 'x' }, a.token)).status, 404);
+  assert.equal((await post('set_nickname', { id: b.id, nickname: 'x'.repeat(41) }, a.token)).status, 400);
+  const [wa, wb] = [await connect(a), await connect(b)];
+  await talk(wb, 'user', a.id, 3);
+  const heard = await wa.next('hear_start');
+  assert.deepEqual([heard.fromId, heard.id], [b.id, b.id]);
+  wa.close();
+  wb.close();
+});
+
 test('grup konuşması', async () => {
   const [a, b, c, d] = [await user('Ali'), await user('Bora'), await user('Cem'), await user('Derya')];
   await befriend(a, b);

@@ -78,6 +78,7 @@ fun TalkScreen(
     val context = LocalContext.current
     var havingFun by remember { mutableStateOf(false) }
     var addingMember by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf(false) }
 
     Column(
         Modifier.fillMaxSize().padding(16.dp),
@@ -89,6 +90,7 @@ fun TalkScreen(
             if (locked) {
                 // Kilitli telefonda kişi ve grup değiştirilemesin
             } else if (contact != null) {
+                TextButton(onClick = { renaming = true }) { Text("Ad ver") }
                 TextButton(onClick = { confirming = "remove" }) { Text("Sil") }
                 TextButton(onClick = { confirming = "block" }) { Text("Engelle") }
             } else {
@@ -103,7 +105,7 @@ fun TalkScreen(
             textAlign = TextAlign.Center
         )
         Text(
-            contact?.let { presenceText(it.person) }
+            contact?.let { c -> listOfNotNull(c.realName.takeIf { c.renamed }, presenceText(c.person)).joinToString(" · ") }
                 ?: group!!.members.joinToString { if (it.id == data.me.id) "Sen" else it.name },
             style = MaterialTheme.typography.bodyLarge,
             textAlign = TextAlign.Center,
@@ -150,6 +152,7 @@ fun TalkScreen(
     }
 
     if (havingFun) FunSheet(repository, key) { havingFun = false }
+    if (renaming && contact != null) RenameDialog(repository, contact) { renaming = false }
     if (addingMember && group != null) {
         val memberIds = group.members.map { it.id }
         PickPeopleDialog(

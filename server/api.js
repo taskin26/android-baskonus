@@ -30,6 +30,13 @@ function cleanName(value, label) {
   if (name.length < 2 || name.length > 40) fail(400, `${label} 2-40 karakter olmalı`);
   return name;
 }
+/** Boş gelirse takma ad silinir. */
+function cleanNickname(value) {
+  const name = String(value ?? '').replace(/\s+/g, ' ').trim();
+  if (!name) return null;
+  if (name.length > 40) fail(400, 'Ad en fazla 40 karakter olabilir');
+  return name;
+}
 function cleanId(value) {
   const id = Number(value);
   if (!Number.isInteger(id) || id < 1 || id > 2147483647) fail(400, 'Geçersiz istek');
@@ -217,7 +224,7 @@ const open = {
 const authed = {
   async state(user) {
     const [contacts, groups, members, messages, resets, talkers] = await Promise.all([
-      db.rows(`SELECT u.id, u.name, u.emoji, u.phone, u.status AS availability, c.status AS relation,
+      db.rows(`SELECT u.id, u.name, u.emoji, u.phone, u.status AS availability, c.status AS relation, c.nickname,
         u.last_seen, u.device
         FROM contacts c JOIN users u ON u.id = c.peer_id
         WHERE c.user_id = $1 AND c.status <> 'blocked' ORDER BY lower(u.name)`, [user.id]),
@@ -260,6 +267,10 @@ const authed = {
         ...person(c),
         phone: c.phone,
         relation: c.relation,
+        // Uygulama ekranda benim verdiğim adı gösterir, kişinin kendi adı altta kalır
+        realName: c.name,
+        emoji: c.emoji,
+        nickname: c.nickname,
         // Kabul edilmeden karşı tarafın adı ve çevrimiçi durumu gösterilmez
         ...(c.relation === 'outgoing' && { name: c.phone }),
         ...(c.relation !== 'accepted' && { presence: 'offline', lastSeen: undefined, device: undefined })
@@ -321,6 +332,7 @@ const authed = {
 
   async add_contact(user, body) {
     const phone = cleanPhone(body.phone);
+    const nickname = cleanNickname(body.nickname);
     if (phone === user.phone) fail(400, 'Bu senin numaran');
     if (contactAdds.blocked(user.id)) fail(429, 'Çok fazla kişi ekledin, bir saat sonra tekrar dene');
     contactAdds.add(user.id);
@@ -350,6 +362,9 @@ const authed = {
       if (theirs !== 'blocked') await set(peer.id, user.id, 'incoming');
       return 'outgoing';
     });
+    if (nickname) {
+      await db.rows('UPDATE contacts SET nickname = $3 WHERE user_id = $1 AND peer_id = $2', [user.id, peer.id, nickname]);
+    }
     realtime.refresh([user.id, peer.id]);
     return { relation: result };
   },
@@ -399,6 +414,16 @@ const authed = {
       await q(`UPDATE contacts SET status = 'accepted' WHERE user_id = $2 AND peer_id = $1`, [user.id, id]);
     });
     realtime.refresh([user.id, id]);
+  },
+
+  /** Kişiye yalnızca benim göreceğim bir ad verir; boş ad silinir. */
+  async set_nickname(user, body) {
+    const id = cleanId(body.id);
+    const nickname = cleanNickname(body.nickname);
+    const done = await db.rows(`UPDATE contacts SET nickname = $3
+      WHERE user_id = $1 AND peer_id = $2 AND status <> 'blocked' RETURNING 1`, [user.id, id, nickname]);
+    if (!done.length) fail(404, 'Kişi bulunamadı');
+    realtime.refresh([user.id]);
   },
 
   /** Kişiyi siler, isteği reddeder veya iptal eder; block=true ise engeller. */

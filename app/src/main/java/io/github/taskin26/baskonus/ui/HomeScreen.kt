@@ -1,5 +1,6 @@
 package io.github.taskin26.baskonus.ui
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.provider.ContactsContract
@@ -47,6 +48,7 @@ import io.github.taskin26.baskonus.Contact
 import io.github.taskin26.baskonus.ConversationKey
 import io.github.taskin26.baskonus.Invite
 import io.github.taskin26.baskonus.Kind
+import io.github.taskin26.baskonus.PhoneBook
 import io.github.taskin26.baskonus.Presence
 import io.github.taskin26.baskonus.Relation
 import io.github.taskin26.baskonus.Repository
@@ -176,6 +178,7 @@ private fun ContactsTab(repository: Repository, data: Snapshot, onOpen: (Convers
         }
     }
     Column(Modifier.fillMaxSize()) {
+        PhoneBookTip(repository)
         Row(
             Modifier.fillMaxWidth().padding(16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -197,6 +200,68 @@ private fun ContactsTab(repository: Repository, data: Snapshot, onOpen: (Convers
     if (adding) AddContactDialog(repository) { adding = false }
 }
 
+/** Rehber izni yoksa, kişileri rehberdeki adlarıyla göstermeyi önerir. */
+@Composable
+private fun PhoneBookTip(repository: Repository) {
+    val context = LocalContext.current
+    var allowed by remember { mutableStateOf(PhoneBook.isAllowed(context)) }
+    var dismissed by remember { mutableStateOf(repository.settings.phoneBookTipDismissed) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        allowed = granted
+        if (granted) repository.reloadPhoneBook()
+    }
+    if (allowed || dismissed) return
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp)
+    ) {
+        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp)) {
+            Text("Kişiler rehberindeki adlarıyla görünsün", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "Örneğin \"Emriye\" yerine \"Annem\". Rehberin telefonundan dışarı gönderilmez.",
+                style = MaterialTheme.typography.bodySmall
+            )
+            Row {
+                TextButton(onClick = { ask.launch(Manifest.permission.READ_CONTACTS) }) { Text("İzin ver") }
+                TextButton(onClick = {
+                    repository.settings.phoneBookTipDismissed = true
+                    dismissed = true
+                }) { Text("Gerek yok") }
+            }
+        }
+    }
+}
+
+/** Kişiye yalnızca benim göreceğim bir ad verir. */
+@Composable
+fun RenameDialog(repository: Repository, contact: Contact, onClose: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var name by remember { mutableStateOf(contact.nickname ?: contact.person.name.removePrefix(contact.emoji?.let { "$it " } ?: "")) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val save = { value: String ->
+        scope.launch {
+            error = repository.perform("set_nickname", "id" to contact.person.id, "nickname" to value)
+            if (error == null) onClose()
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Adını değiştir") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Bu ad yalnızca sana görünür. Kendi adı: ${contact.realName}", style = MaterialTheme.typography.bodySmall)
+                Field("Ad", name, { name = it; error = null })
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = { save(name) }) { Text("Kaydet") } },
+        dismissButton = {
+            if (contact.nickname != null) TextButton(onClick = { save("") }) { Text("Rehberdeki ada dön") }
+            else TextButton(onClick = onClose) { Text("Vazgeç") }
+        }
+    )
+}
+
 @Composable
 private fun ContactRow(repository: Repository, contact: Contact, onOpen: (ConversationKey) -> Unit) {
     val id = contact.person.id
@@ -204,11 +269,14 @@ private fun ContactRow(repository: Repository, contact: Contact, onOpen: (Conver
         Relation.ACCEPTED -> ListItem(
             leadingContent = { PresenceDot(contact.person.presence) },
             headlineContent = { Text(contact.person.name) },
-            supportingContent = { Text(presenceText(contact.person)) },
+            supportingContent = {
+                // Rehberdeki adla görünüyorsa kişinin kendi adı da yazılsın
+                Text(listOfNotNull(contact.realName.takeIf { contact.renamed }, presenceText(contact.person)).joinToString(" · "))
+            },
             modifier = Modifier.clickable { onOpen(ConversationKey(Kind.USER, id)) }
         )
         Relation.OUTGOING -> ListItem(
-            headlineContent = { Text(contact.phone) },
+            headlineContent = { Text(if (contact.renamed) contact.person.name else contact.phone) },
             supportingContent = { Text("Kabul etmesi bekleniyor") },
             trailingContent = {
                 TextButton(onClick = { repository.action("remove_contact", "id" to id) }) { Text("İptal") }
@@ -234,6 +302,7 @@ private fun AddContactDialog(repository: Repository, onClose: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var phone by remember { mutableStateOf("") }
+    var pickedName by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var notFound by remember { mutableStateOf(false) }
 
@@ -242,8 +311,15 @@ private fun AddContactDialog(repository: Repository, onClose: () -> Unit) {
         val uri = result.data?.data
         if (result.resultCode == Activity.RESULT_OK && uri != null) {
             context.contentResolver.query(
-                uri, arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER), null, null, null
-            )?.use { if (it.moveToFirst()) phone = it.getString(0).orEmpty() }
+                uri,
+                arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER, ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME),
+                null, null, null
+            )?.use {
+                if (it.moveToFirst()) {
+                    phone = it.getString(0).orEmpty()
+                    pickedName = it.getString(1) // Kişi rehberdeki adıyla görünsün
+                }
+            }
             error = null
             notFound = false
         }
@@ -262,7 +338,7 @@ private fun AddContactDialog(repository: Repository, onClose: () -> Unit) {
                         runCatching { picker.launch(intent) }.onFailure { error = "Rehber açılamadı, numarayı yaz" }
                     }
                 ) { Text("Rehberden seç") }
-                Field("Telefon numarası", phone, { phone = it; error = null; notFound = false }, KeyboardType.Phone)
+                Field("Telefon numarası", phone, { phone = it; pickedName = null; error = null; notFound = false }, KeyboardType.Phone)
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 if (notFound) {
                     Button(
@@ -280,7 +356,7 @@ private fun AddContactDialog(repository: Repository, onClose: () -> Unit) {
                 enabled = phone.isNotBlank(),
                 onClick = {
                     scope.launch {
-                        error = repository.perform("add_contact", "phone" to phone)
+                        error = repository.perform("add_contact", "phone" to phone, "nickname" to pickedName)
                         notFound = error?.contains("henüz") == true
                         if (error == null) onClose()
                     }

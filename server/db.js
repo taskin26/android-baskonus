@@ -27,6 +27,8 @@ CREATE TABLE IF NOT EXISTS contacts (
   PRIMARY KEY (user_id, peer_id)
 );
 CREATE INDEX IF NOT EXISTS contacts_peer ON contacts (peer_id);
+-- Kişiye benim verdiğim ad ("Annem"); yalnızca bana görünür
+ALTER TABLE contacts ADD COLUMN IF NOT EXISTS nickname TEXT;
 CREATE TABLE IF NOT EXISTS invites (
   code TEXT PRIMARY KEY,
   user_id INT NOT NULL REFERENCES users ON DELETE CASCADE,

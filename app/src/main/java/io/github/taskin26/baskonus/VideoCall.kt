@@ -72,7 +72,8 @@ class VideoCall(
     private val context: Context,
     private val scope: CoroutineScope,
     private val send: (type: String, params: Array<out Pair<String, Any>>) -> Unit,
-    private val show: (String) -> Unit
+    private val show: (String) -> Unit,
+    private val nameOf: (userId: Int, fallback: String) -> String = { _, name -> name }
 ) {
     private companion object {
         const val TAG = "VideoCall"
@@ -185,7 +186,9 @@ class VideoCall(
                 if ((current as? CallState.Incoming)?.callId == event.getString("callId")) return
                 // Arama kaydı yalnızca sunucuda tektir; burada kalan eski bir görüşme kapanır
                 if (current != CallState.Idle) close()
-                _state.value = CallState.Incoming(event.getInt("id"), event.getString("from"), event.getString("callId"))
+                _state.value = CallState.Incoming(
+                    event.getInt("id"), nameOf(event.getInt("id"), event.getString("from")), event.getString("callId")
+                )
             }
             "call_accepted" -> {
                 val callId = event.getString("callId")

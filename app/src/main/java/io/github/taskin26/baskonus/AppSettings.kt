@@ -30,6 +30,7 @@ class AppSettings(context: Context) {
     var busyWhenSilent by flag("busyWhenSilent", false)
     var availableWhenTalking by flag("availableWhenTalking", true)
     var setupTipDismissed by flag("setupTipDismissed", false)
+    var phoneBookTipDismissed by flag("phoneBookTipDismissed", false)
     /** Bildirimdeki Kapat'a basıldı; uygulama açılana kadar kendiliğinden bağlanılmaz. */
     var stoppedByUser by flag("stoppedByUser", false)
 

@@ -74,7 +74,11 @@ class Repository(context: Context) {
     private val _token = MutableStateFlow(prefs.getString("token", null))
     val token = _token.asStateFlow()
     private val _snapshot = MutableStateFlow<Snapshot?>(null)
+    /** Kişi adları rehberdeki ya da benim verdiğim adla değiştirilmiş hâli. */
     val snapshot = _snapshot.asStateFlow()
+    private var serverSnapshot: Snapshot? = null
+    private var phoneBook: Map<String, String> = emptyMap()
+    private val appContext = context.applicationContext
     private val _connected = MutableStateFlow(false)
     val connected = _connected.asStateFlow()
     private val _talk = MutableStateFlow<TalkState>(TalkState.Idle)
@@ -119,7 +123,9 @@ class Repository(context: Context) {
     private var clipJob: Job? = null
 
     /** Görüntülü arama. */
-    val call = VideoCall(context.applicationContext, scope, { type, params -> socket.send(type, *params) }, ::show)
+    val call = VideoCall(
+        context.applicationContext, scope, { type, params -> socket.send(type, *params) }, ::show, ::nameOf
+    )
 
     private fun onAudioReceived(frame: ByteArray) {
         if (hearing) audio.enqueue(frame)
@@ -129,11 +135,33 @@ class Repository(context: Context) {
         if (talking) socket.sendAudio(frame)
     }
 
+    // --- Adlar ---
+
+    private fun setSnapshot(fresh: Snapshot?) {
+        serverSnapshot = fresh
+        _snapshot.value = fresh?.withLocalNames(phoneBook)
+    }
+
+    /** Rehberi yeniden okur; rehbere yeni kayıt eklendiyse adlar güncellenir. */
+    fun reloadPhoneBook() {
+        scope.launch {
+            val book = withContext(Dispatchers.IO) { PhoneBook.load(appContext) }
+            if (book == phoneBook) return@launch
+            phoneBook = book
+            setSnapshot(serverSnapshot)
+        }
+    }
+
+    /** Olaylarla gelen ada, kişi listemdeki adı tercih eder. */
+    fun nameOf(userId: Int, fallback: String) =
+        snapshot.value?.contacts?.find { it.person.id == userId }?.person?.name ?: fallback
+
     // --- Bağlantı ---
 
     fun goOnline() {
         val current = token.value ?: return
         audio.startPlayback()
+        reloadPhoneBook()
         socket.connect(current)
         checkForUpdate()
     }
@@ -202,7 +230,8 @@ class Repository(context: Context) {
                 show(event.getString("reason"))
             }
             "emoji", "nudge" -> {
-                val poke = Poke(event.conversation(), event.getString("from"), event.optString("emoji").ifEmpty { null })
+                val from = nameOf(event.optInt("fromId"), event.getString("from"))
+                val poke = Poke(event.conversation(), from, event.optString("emoji").ifEmpty { null })
                 if (poke.emoji != null) showEmoji(poke.from, poke.emoji) else showEmoji("${poke.from} seni dürttü!", "👉")
                 onPoke?.invoke(poke)
             }
@@ -218,10 +247,12 @@ class Repository(context: Context) {
                 stopClip()
                 audio.clearIncoming()
                 hearing = true
+                val key = event.conversation()
+                val speaker = nameOf(event.optInt("fromId", if (key.kind == Kind.USER) key.id else 0), event.getString("from"))
                 _talk.value = TalkState.Hearing(
-                    key = event.conversation(),
-                    speaker = event.getString("from"),
-                    title = event.getString("name")
+                    key = key,
+                    speaker = speaker,
+                    title = if (key.kind == Kind.USER) speaker else event.getString("name")
                 )
             }
             "hear_end" -> {
@@ -559,7 +590,7 @@ class Repository(context: Context) {
         goOffline()
         refreshJob?.cancel()
         _token.value = null
-        _snapshot.value = null
+        setSnapshot(null)
         message?.let(::show)
     }
 
@@ -574,7 +605,7 @@ class Repository(context: Context) {
                 val current = token.value ?: return@launchSafely
                 try {
                     val fresh = parseSnapshot(api.call("state", current))
-                    if (token.value == current) _snapshot.value = fresh
+                    if (token.value == current) setSnapshot(fresh)
                 } catch (e: IOException) {
                     if (e is ApiException && e.code == 401) throw e
                     if (!connected.value) return@launchSafely // Bağlanınca zaten yenilenir

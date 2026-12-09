@@ -25,7 +25,21 @@ data class Person(
     val lastSeen: Long? = null,
     val device: String? = null
 )
-data class Contact(val person: Person, val phone: String, val relation: Relation)
+/**
+ * [person].name ekranda gösterilen addır: benim verdiğim ad, yoksa rehberdeki ad, yoksa kişinin kendi adı.
+ * [realName] kişinin kayıt olurken yazdığı ad, [nickname] benim elle verdiğim ad.
+ */
+data class Contact(
+    val person: Person,
+    val phone: String,
+    val relation: Relation,
+    val realName: String = person.name,
+    val nickname: String? = null,
+    val emoji: String? = null
+) {
+    /** Kişinin kendi adından farklı bir ad gösteriliyor mu? */
+    val renamed get() = person.name != (emoji?.let { "$it $realName" } ?: realName)
+}
 data class Group(val id: Int, val name: String, val members: List<Person>, val topTalker: TopTalker?)
 
 /** Haftanın gevezesi. */
@@ -33,13 +47,17 @@ data class TopTalker(val userId: Int, val ms: Int)
 data class VoiceMessage(
     val id: Int,
     val from: ConversationKey,
-    val title: String,
+    val senderId: Int,
+    val senderName: String,
+    val groupName: String?,
     val durationMs: Int,
     val createdAt: Long,
     val heard: Boolean,
     /** Doluysa ses yerine emoji gönderilmiştir. */
     val emoji: String?
-)
+) {
+    val title get() = if (groupName != null) "$senderName • $groupName" else senderName
+}
 
 data class ResetRequest(val id: Int, val name: String, val phone: String)
 
@@ -110,6 +128,23 @@ private fun JSONObject.toPerson() = Person(
     device = textOrNull("device")
 )
 
+/**
+ * Ekranda kişilerin benim verdiğim ya da rehberimdeki adla görünmesi için adları değiştirir.
+ * [book]: numara → rehberdeki ad.
+ */
+fun Snapshot.withLocalNames(book: Map<String, String>): Snapshot {
+    val contacts = contacts.map { c ->
+        val label = c.nickname ?: book[c.phone] ?: return@map c
+        c.copy(person = c.person.copy(name = c.emoji?.let { "$it $label" } ?: label))
+    }
+    val names = contacts.associate { it.person.id to it.person.name }
+    return copy(
+        contacts = contacts,
+        groups = groups.map { g -> g.copy(members = g.members.map { it.copy(name = names[it.id] ?: it.name) }) },
+        messages = messages.map { it.copy(senderName = names[it.senderId] ?: it.senderName) }
+    )
+}
+
 fun parseSnapshot(json: JSONObject) = Snapshot(
     me = json.getJSONObject("me").let {
         Me(
@@ -129,7 +164,10 @@ fun parseSnapshot(json: JSONObject) = Snapshot(
                 "accepted" -> Relation.ACCEPTED
                 "incoming" -> Relation.INCOMING
                 else -> Relation.OUTGOING
-            }
+            },
+            realName = it.optString("realName").ifEmpty { it.getString("name") },
+            nickname = it.textOrNull("nickname"),
+            emoji = it.textOrNull("emoji")
         )
     },
     groups = json.getJSONArray("groups").map { group ->
@@ -141,13 +179,14 @@ fun parseSnapshot(json: JSONObject) = Snapshot(
         )
     },
     messages = json.getJSONArray("messages").map {
-        val sender = it.getString("senderName")
         val isGroup = !it.isNull("groupId")
         VoiceMessage(
             id = it.getInt("id"),
             from = if (isGroup) ConversationKey(Kind.GROUP, it.getInt("groupId"))
             else ConversationKey(Kind.USER, it.getInt("senderId")),
-            title = if (isGroup) "$sender • ${it.getString("groupName")}" else sender,
+            senderId = it.getInt("senderId"),
+            senderName = it.getString("senderName"),
+            groupName = if (isGroup) it.getString("groupName") else null,
             durationMs = it.getInt("durationMs"),
             createdAt = it.getLong("createdAt"),
             heard = it.getBoolean("heard"),
