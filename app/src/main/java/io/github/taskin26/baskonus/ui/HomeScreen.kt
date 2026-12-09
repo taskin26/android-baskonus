@@ -70,6 +70,7 @@ fun HomeScreen(
     onProfile: () -> Unit,
     onSettings: () -> Unit
 ) {
+    var sos by remember { mutableStateOf(false) }
     val connected by repository.connected.collectAsStateWithLifecycle()
     val talk by repository.talk.collectAsStateWithLifecycle()
     val newVersion by repository.newVersion.collectAsStateWithLifecycle()
@@ -98,9 +99,14 @@ fun HomeScreen(
                     )
                 }
             }
+            // Acil durumda Ayarlar'da aranmasın; göndermek için yine basılı tutmak ve geri sayım gerekir
+            TextButton(onClick = { sos = true }) {
+                Text("🆘 SOS", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+            }
             TextButton(onClick = onProfile) { Text("Profilim") }
             TextButton(onClick = onSettings) { Text("Ayarlar") }
         }
+        if (sos) SosDialog(repository, sosRecipients(repository, data)) { sos = false }
         newVersion?.let { UpdateBanner(repository, it) }
         SetupTip(repository, data.me.email != null, onSettings, onProfile)
         BirthdayBanner(repository, data)

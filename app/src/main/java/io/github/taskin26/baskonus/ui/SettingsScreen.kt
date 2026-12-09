@@ -143,8 +143,7 @@ fun SettingsScreen(repository: Repository, onBack: () -> Unit) {
         val snapshot by repository.snapshot.collectAsStateWithLifecycle()
         val contacts = snapshot?.contacts.orEmpty().filter { it.relation == Relation.ACCEPTED }
         var sosIds by remember { mutableStateOf(settings.sosIds) }
-        val chosen = contacts.filter { it.person.id in sosIds }
-        val recipients = if (chosen.isEmpty()) "Bütün kişilerin (${contacts.size})" else chosen.joinToString { it.person.name }
+        val recipients = remember(sosIds, snapshot) { snapshot?.let { sosRecipients(repository, it) }.orEmpty() }
         var pickingSos by remember { mutableStateOf(false) }
         var sending by remember { mutableStateOf(false) }
         ListItem(
