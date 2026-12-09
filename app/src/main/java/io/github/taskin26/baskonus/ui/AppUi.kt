@@ -1,5 +1,6 @@
 package io.github.taskin26.baskonus.ui
 
+import android.text.format.DateUtils
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -40,6 +41,7 @@ import io.github.taskin26.baskonus.CallActivity
 import io.github.taskin26.baskonus.CallState
 import io.github.taskin26.baskonus.ConversationKey
 import io.github.taskin26.baskonus.Kind
+import io.github.taskin26.baskonus.Person
 import io.github.taskin26.baskonus.Presence
 import io.github.taskin26.baskonus.Repository
 
@@ -203,6 +205,17 @@ fun PresenceDot(presence: Presence) {
         Presence.OFFLINE -> Color(0xFF9AA5A1)
     }
     Box(Modifier.size(12.dp).background(color, CircleShape))
+}
+
+/** "Çevrimdışı · 3 saat önce"; yöneticiye telefonun durumu da yazılır. */
+fun presenceText(person: Person): String {
+    val base = presenceText(person.presence)
+    val seen = person.lastSeen?.takeIf { person.presence == Presence.OFFLINE }?.let {
+        DateUtils.getRelativeTimeSpanString(
+            it.coerceAtMost(System.currentTimeMillis()), System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS
+        )
+    }
+    return listOfNotNull(base, seen, person.device).joinToString(" · ")
 }
 
 fun presenceText(presence: Presence) = when (presence) {

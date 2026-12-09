@@ -16,6 +16,9 @@ CREATE TABLE IF NOT EXISTS users (
 );
 ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS emoji TEXT;
+-- En son ne zaman bağlıydı ve telefonun durumu (sürüm, pil kısıtı); bağlantı sorunlarını bulmak için
+ALTER TABLE users ADD COLUMN IF NOT EXISTS last_seen TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS device TEXT;
 -- status: accepted | outgoing (istek gönderdim) | incoming (bana istek geldi) | blocked
 CREATE TABLE IF NOT EXISTS contacts (
   user_id INT NOT NULL REFERENCES users ON DELETE CASCADE,

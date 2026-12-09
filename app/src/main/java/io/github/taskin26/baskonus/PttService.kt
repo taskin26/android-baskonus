@@ -61,14 +61,21 @@ class PttService : Service() {
             context, Intent(context, PttService::class.java).putExtra(EXTRA_BACKGROUND, true)
         )
 
+        /** Servis ön planda çalışıyor mu? */
+        @Volatile
+        var running = false
+            private set
+
         /** Uygulamayı kapatır ve çevrimdışı olur. */
         fun stop(context: Context) {
             context.startService(Intent(context, PttService::class.java).setAction(ACTION_STOP))
         }
 
         /** Yalnızca uygulama ekrandayken çağrılmalı. */
-        fun start(context: Context) =
+        fun start(context: Context) {
+            context.repository.settings.stoppedByUser = false
             ContextCompat.startForegroundService(context, Intent(context, PttService::class.java))
+        }
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -158,14 +165,20 @@ class PttService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_REJECT) {
             repository.call.hangUp()
-            return START_NOT_STICKY
+            return if (running) START_STICKY else START_NOT_STICKY
         }
         if (intent?.action == ACTION_STOP) {
+            repository.settings.stoppedByUser = true
             getSystemService(ActivityManager::class.java).appTasks.forEach { it.finishAndRemoveTask() }
             stopSelf()
             return START_NOT_STICKY
         }
-        val inBackground = intent?.getBooleanExtra(EXTRA_BACKGROUND, false) == true
+        // intent null: telefon servisi kapatıp kendisi yeniden başlattı, ekran açık değil
+        if (intent == null && (repository.settings.stoppedByUser || repository.token.value == null)) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        val inBackground = intent == null || intent.getBooleanExtra(EXTRA_BACKGROUND, false)
         var types = if (inBackground && Build.VERSION.SDK_INT >= 34) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
         } else {
@@ -185,9 +198,16 @@ class PttService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        running = true
         repository.goOnline()
-        // Android, arka planda mikrofonlu servisi yeniden başlatmaya izin vermez
-        return START_NOT_STICKY
+        StartReceiver.schedulePeriodic(this)
+        // Telefon servisi kapatırsa yeniden başlatsın; o zaman mikrofonsuz (arka plan) türüyle açılır
+        return START_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        if (!repository.settings.stoppedByUser) StartReceiver.scheduleSoon(this)
     }
 
     private fun statusText(connected: Boolean, talk: TalkState) = when {
@@ -287,6 +307,7 @@ class PttService : Service() {
     }
 
     override fun onDestroy() {
+        running = false
         scope.cancel()
         repository.onPoke = null
         repository.call.hangUp()

@@ -30,6 +30,8 @@ class AppSettings(context: Context) {
     var busyWhenSilent by flag("busyWhenSilent", false)
     var availableWhenTalking by flag("availableWhenTalking", true)
     var setupTipDismissed by flag("setupTipDismissed", false)
+    /** Bildirimdeki Kapat'a basıldı; uygulama açılana kadar kendiliğinden bağlanılmaz. */
+    var stoppedByUser by flag("stoppedByUser", false)
 
     /** Meşgul durumunu sessiz mod yüzünden uygulama mı açtı? */
     var busyBySilentMode by flag("busyBySilentMode", false)

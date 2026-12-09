@@ -60,6 +60,15 @@ const groupMemberIds = async (groupId) =>
   (await db.rows('SELECT user_id FROM group_members WHERE group_id = $1', [groupId]))
     .map((r) => r.user_id);
 
+/** Bağlanınca ve kopunca çağrılır. device yalnızca bağlanırken gelir. */
+async function seen(userId, device) {
+  if (device === undefined) {
+    await db.rows('UPDATE users SET last_seen = now() WHERE id = $1', [userId]);
+  } else {
+    await db.rows('UPDATE users SET last_seen = now(), device = $2 WHERE id = $1', [userId, device]);
+  }
+}
+
 async function relatedUserIds(userId) {
   return (await db.rows(`
     SELECT peer_id AS id FROM contacts WHERE user_id = $1 AND status = 'accepted'
@@ -208,12 +217,13 @@ const open = {
 const authed = {
   async state(user) {
     const [contacts, groups, members, messages, resets, talkers] = await Promise.all([
-      db.rows(`SELECT u.id, u.name, u.emoji, u.phone, u.status AS availability, c.status AS relation
+      db.rows(`SELECT u.id, u.name, u.emoji, u.phone, u.status AS availability, c.status AS relation,
+        u.last_seen, u.device
         FROM contacts c JOIN users u ON u.id = c.peer_id
         WHERE c.user_id = $1 AND c.status <> 'blocked' ORDER BY lower(u.name)`, [user.id]),
       db.rows(`SELECT g.id, g.name FROM groups g JOIN group_members m ON m.group_id = g.id
         WHERE m.user_id = $1 ORDER BY lower(g.name)`, [user.id]),
-      db.rows(`SELECT m.group_id, u.id, u.name, u.emoji, u.status AS availability
+      db.rows(`SELECT m.group_id, u.id, u.name, u.emoji, u.status AS availability, u.last_seen, u.device
         FROM group_members m JOIN users u ON u.id = m.user_id
         WHERE m.group_id IN (SELECT group_id FROM group_members WHERE user_id = $1)
         ORDER BY lower(u.name)`, [user.id]),
@@ -232,7 +242,18 @@ const authed = {
           AND s.group_id IN (SELECT group_id FROM group_members WHERE user_id = $1)
         ORDER BY s.group_id, s.ms DESC`, [user.id])
     ]);
-    const person = (u) => ({ id: u.id, name: displayName(u), presence: realtime.presence(u.id, u.availability) });
+    const admin = Boolean(adminPhone) && user.phone === adminPhone;
+    const person = (u) => {
+      const presence = realtime.presence(u.id, u.availability);
+      return {
+        id: u.id,
+        name: displayName(u),
+        presence,
+        ...(presence === 'offline' && u.last_seen && { lastSeen: u.last_seen.getTime() }),
+        // Yönetici, çevrimdışı kalanların nedenini görebilsin
+        ...(admin && u.device && { device: u.device })
+      };
+    };
     return {
       me: user,
       contacts: contacts.map((c) => ({
@@ -241,7 +262,7 @@ const authed = {
         relation: c.relation,
         // Kabul edilmeden karşı tarafın adı ve çevrimiçi durumu gösterilmez
         ...(c.relation === 'outgoing' && { name: c.phone }),
-        ...(c.relation !== 'accepted' && { presence: 'offline' })
+        ...(c.relation !== 'accepted' && { presence: 'offline', lastSeen: undefined, device: undefined })
       })),
       groups: groups.map((g) => ({
         ...g,
@@ -459,4 +480,4 @@ async function call(method, token, body) {
   return authed[method](user, body);
 }
 
-module.exports = { call, isValidInvite, authenticate, relatedUserIds, ApiError };
+module.exports = { call, isValidInvite, authenticate, relatedUserIds, seen, ApiError };

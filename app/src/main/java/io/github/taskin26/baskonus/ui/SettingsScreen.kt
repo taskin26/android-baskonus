@@ -186,10 +186,29 @@ private fun <T> ChoiceRow(
 fun SetupTip(repository: Repository, hasEmail: Boolean, onSettings: () -> Unit, onProfile: () -> Unit) {
     val context = LocalContext.current
     var ready by remember { mutableStateOf(true) }
+    var battery by remember { mutableStateOf(true) }
     var dismissed by remember { mutableStateOf(repository.settings.setupTipDismissed) }
     LifecycleResumeEffect(Unit) {
         ready = LockScreen.isReady(context)
+        battery = LockScreen.isBatteryUnrestricted(context)
         onPauseOrDispose { }
+    }
+    // Pil kısıtı varken telefon uygulamayı kapatır ve kişi çevrimdışı görünür; bu uyarı kapatılamaz
+    if (!battery) {
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+        ) {
+            Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp)) {
+                Text("Telefonun Bas Konuş'u kapatıyor", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Bu yüzden başkalarına çevrimdışı görünüyorsun. İzin Ver'e bas ve çıkan pencerede onayla.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                TextButton(onClick = { LockScreen.requestBattery(context) }) { Text("İzin ver") }
+            }
+        }
+        return
     }
     if (dismissed || ready && hasEmail) return
     Card(

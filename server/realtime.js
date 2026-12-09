@@ -227,16 +227,28 @@ function disconnect(ws, api) {
     ws.hearing = null;
   }
   if (online.get(ws.user.id) === ws) {
-    online.delete(ws.user.id);
-    calls.disconnected(ws.user.id);
-    announce(ws.user.id, api);
+    const id = ws.user.id;
+    online.delete(id);
+    calls.disconnected(id);
+    // Önce son görülme yazılır ki duyurulan listede doğru zaman olsun
+    Promise.resolve(api.seen && api.seen(id))
+      .catch((err) => console.warn('Son görülme yazılamadı:', err.message))
+      .then(() => announce(id, api));
   }
 }
 
 const announce = (userId, api) => api.relatedUserIds(userId).then(refresh)
   .catch((err) => console.warn('Durum duyurulamadı:', err.message));
 
-async function login(ws, { token, video }, api) {
+/** Telefonun kendi bildirdiği durum: "5.0.2 · Xiaomi · pil kısıtlı" gibi kısa bir yazı. */
+function deviceText(device) {
+  if (!device || typeof device !== 'object') return 'eski sürüm';
+  const clean = (v) => String(v ?? '').replace(/[^\p{L}\p{N} .\-]/gu, '').slice(0, 20);
+  return [clean(device.version), clean(device.brand), device.battery === false ? 'pil kısıtlı' : null]
+    .filter(Boolean).join(' · ');
+}
+
+async function login(ws, { token, video, device }, api) {
   ws.video = video === true; // Eski sürümler görüntülü aramayı bilmez
   const user = await api.authenticate(typeof token === 'string' ? token : '');
   if (ws.readyState !== WebSocket.OPEN) return;
@@ -254,6 +266,7 @@ async function login(ws, { token, video }, api) {
     old.terminate();
   }
   send(ws, { type: 'ready' });
+  if (api.seen) api.seen(user.id, deviceText(device)).catch((err) => console.warn('Son görülme yazılamadı:', err.message));
   calls.connected(user.id);
   announce(user.id, api);
 }

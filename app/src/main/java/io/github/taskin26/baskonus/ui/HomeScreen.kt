@@ -204,7 +204,7 @@ private fun ContactRow(repository: Repository, contact: Contact, onOpen: (Conver
         Relation.ACCEPTED -> ListItem(
             leadingContent = { PresenceDot(contact.person.presence) },
             headlineContent = { Text(contact.person.name) },
-            supportingContent = { Text(presenceText(contact.person.presence)) },
+            supportingContent = { Text(presenceText(contact.person)) },
             modifier = Modifier.clickable { onOpen(ConversationKey(Kind.USER, id)) }
         )
         Relation.OUTGOING -> ListItem(

@@ -285,6 +285,35 @@ test('çevrimdışı ve meşgul kişiye ses kaydı bırakılır', async () => {
   wb.close();
 });
 
+test('son görülme ve yöneticiye telefon durumu', async () => {
+  const token = (await post('login', { phone: ADMIN, password: 'yenisifre1' })).body.token;
+  const admin = { token, api: async (m, d) => (await post(m, d, token)).body };
+  admin.phone = ADMIN;
+  admin.id = (await admin.api('state')).me.id;
+  const [a, b] = [await user('Ayşe'), await user('Burak')];
+  await befriend(admin, a);
+  await befriend(b, a);
+  const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
+  await once(ws, 'open');
+  ws.send(JSON.stringify({ type: 'auth', token: a.token, video: true,
+    device: { version: '5.0.2', brand: 'Xiaomi<script>', battery: false } }));
+  const seenBy = async (u) => (await u.api('state')).contacts.find((c) => c.id === a.id);
+  await until(async () => (await seenBy(b)).presence === 'online');
+  assert.equal((await seenBy(b)).lastSeen, undefined);
+  ws.close();
+  const off = await until(async () => {
+    const c = await seenBy(b);
+    return c.presence === 'offline' && c.lastSeen && c;
+  });
+  assert.ok(Math.abs(off.lastSeen - Date.now()) < 60000);
+  assert.equal(off.device, undefined); // Yalnızca yönetici görür
+  assert.equal((await seenBy(admin)).device, '5.0.2 · Xiaomiscript · pil kısıtlı');
+  const never = await user('Hiç');
+  await befriend(b, never);
+  const c = (await b.api('state')).contacts.find((x) => x.id === never.id);
+  assert.equal(c.lastSeen, undefined);
+});
+
 test('grup konuşması', async () => {
   const [a, b, c, d] = [await user('Ali'), await user('Bora'), await user('Cem'), await user('Derya')];
   await befriend(a, b);

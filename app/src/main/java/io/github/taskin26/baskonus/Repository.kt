@@ -3,6 +3,7 @@ package io.github.taskin26.baskonus
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.media.AudioManager
+import android.os.Build
 import android.os.SystemClock
 import androidx.core.content.edit
 import kotlinx.coroutines.CancellationException
@@ -59,7 +60,14 @@ class Repository(context: Context) {
         url = BuildConfig.SERVER_URL.replaceFirst("http", "ws") + "/ws",
         onEvent = ::onEvent,
         onLost = ::onConnectionLost,
-        onAudio = ::onAudioReceived
+        onAudio = ::onAudioReceived,
+        // Çevrimdışı kalanların nedeni yöneticinin listesinde görünsün
+        device = {
+            JSONObject()
+                .put("version", BuildConfig.VERSION_NAME)
+                .put("brand", Build.MANUFACTURER)
+                .put("battery", LockScreen.isBatteryUnrestricted(context))
+        }
     )
     private val audio = AudioEngine(scope, ::onAudioCaptured)
 

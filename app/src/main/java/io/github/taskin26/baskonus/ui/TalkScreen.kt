@@ -103,7 +103,7 @@ fun TalkScreen(
             textAlign = TextAlign.Center
         )
         Text(
-            contact?.let { presenceText(it.person.presence) }
+            contact?.let { presenceText(it.person) }
                 ?: group!!.members.joinToString { if (it.id == data.me.id) "Sen" else it.name },
             style = MaterialTheme.typography.bodyLarge,
             textAlign = TextAlign.Center,

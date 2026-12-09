@@ -17,7 +17,14 @@ enum class Kind(val wire: String) { USER("user"), GROUP("group") }
 
 data class ConversationKey(val kind: Kind, val id: Int)
 data class Me(val id: Int, val name: String, val phone: String, val busy: Boolean, val email: String?, val emoji: String?)
-data class Person(val id: Int, val name: String, val presence: Presence)
+/** [lastSeen]: çevrimdışıysa en son ne zaman bağlıydı. [device]: yalnızca yöneticiye gelir. */
+data class Person(
+    val id: Int,
+    val name: String,
+    val presence: Presence,
+    val lastSeen: Long? = null,
+    val device: String? = null
+)
 data class Contact(val person: Person, val phone: String, val relation: Relation)
 data class Group(val id: Int, val name: String, val members: List<Person>, val topTalker: TopTalker?)
 
@@ -98,7 +105,9 @@ private fun JSONObject.toPerson() = Person(
         "online" -> Presence.ONLINE
         "busy" -> Presence.BUSY
         else -> Presence.OFFLINE
-    }
+    },
+    lastSeen = optLong("lastSeen").takeIf { it > 0 },
+    device = textOrNull("device")
 )
 
 fun parseSnapshot(json: JSONObject) = Snapshot(
