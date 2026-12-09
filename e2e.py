@@ -48,21 +48,10 @@ def run():
     adb('shell','appops','set',P,'SYSTEM_ALERT_WINDOW','allow'); adb('shell','dumpsys','deviceidle','whitelist','+'+P)
     tap('Gerek yok') if 'Gerek yok' in texts() else None
     time.sleep(3); shot('ana-ekran-dogumgunu-avatar')
-    tap('Bora'); time.sleep(2)
-    # Konum gönder
-    tap('📍 Konumum'); allow(); time.sleep(8); peer('ev'); shot('konum-gonderildi')
-    # Gelen konuşma ve konum
-    peer('talk'); time.sleep(5); peer('loc'); time.sleep(3); shot('konum-geldi')
-    # Bas-konuş (son konuşulan kaydedilsin)
-    x,y=find('BAS KONUŞ'); sp.run(['adb','shell','input','swipe',x,y,x,y,'2500']); time.sleep(3); peer('ev'); peer('hist')
-    tap('🕘 Son 24 saat'); time.sleep(4); shot('gecmis')
-    tap('Dinle'); time.sleep(1); shot('gecmis-dinleniyor'); time.sleep(4); adb('shell','input','keyevent','4'); time.sleep(2)
-    # Kulaklık düğmesi
-    adb('shell','input','keyevent','4'); time.sleep(2); tap('Ayarlar'); scrollto('Kulaklık düğmesiyle konuş'); tap('Kulaklık düğmesiyle konuş'); time.sleep(1); shot('kulaklik-ayar')
-    adb('shell','input','keyevent','3'); time.sleep(3); peer('ev')
-    adb('shell','input','keyevent','79'); time.sleep(3); shot('kulaklik-konusuyor'); print('media',re.findall(r'(?:active=\w+|package=io\S+)',adb('shell','dumpsys','media_session'))[:6])
-    adb('shell','input','keyevent','79'); time.sleep(2); print('kulaklik olaylar'); peer('ev'); peer('hist')
-    adb('shell','am','start','-n',P+'/.MainActivity'); time.sleep(3); tap('Kaçırılan'); time.sleep(2); shot('kacirilan'); print('BASARILI')
+    shot('ana-ekran-sos')
+    tap('🆘 SOS'); time.sleep(2); allow(); time.sleep(10); shot('sos-ekrani-adres')
+    tap("📞 112 Acil'i ara"); time.sleep(3); shot('arama-ekrani'); adb('shell','input','keyevent','4'); time.sleep(2)
+    peer('sos'); time.sleep(5); shot('gelen-sos-112'); print('BASARILI')
 
 def server(): sp.Popen('node index.js >>/tmp/srv.log 2>&1',shell=True,cwd='server',env={**os.environ,'INVITE_CODE':'kod12345','ADMIN_PHONE':'05550000002','PUBLIC_URL':'http://10.0.2.2:8080','APK_BASE_URL':'http://127.0.0.1:9','DATABASE_URL':'postgres://postgres:test@127.0.0.1/postgres'},start_new_session=True)
 server(); time.sleep(3); sp.Popen('node peer.js >/tmp/peer.log 2>&1',shell=True,cwd='server',start_new_session=True); time.sleep(2)

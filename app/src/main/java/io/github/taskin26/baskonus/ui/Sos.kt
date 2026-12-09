@@ -1,7 +1,9 @@
 package io.github.taskin26.baskonus.ui
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
+import android.location.Geocoder
 import android.location.Location
 import android.text.format.DateUtils
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -19,7 +21,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -48,8 +52,13 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.taskin26.baskonus.Locator
+import io.github.taskin26.baskonus.Relation
 import io.github.taskin26.baskonus.Repository
+import io.github.taskin26.baskonus.Snapshot
+import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 private val SosRed = Color(0xFFC62828)
 private const val HOLD_MS = 3000
@@ -65,6 +74,7 @@ fun SosDialog(repository: Repository, recipients: String, onClose: () -> Unit) {
     val mySos by repository.mySos.collectAsStateWithLifecycle()
     var countdown by remember { mutableStateOf<Int?>(null) }
     var location by remember { mutableStateOf<Location?>(null) }
+    var place by remember { mutableStateOf<String?>(null) }
     var locationAllowed by remember { mutableStateOf(Locator.isAllowed(context)) }
     val askLocation = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         locationAllowed = Locator.isAllowed(context)
@@ -80,6 +90,7 @@ fun SosDialog(repository: Repository, recipients: String, onClose: () -> Unit) {
         if (locationAllowed) Locator.current(context, timeoutMs = 60_000)?.let {
             location = it
             repository.updateSosLocation(it)
+            place = describeLocation(context, it)
         }
     }
     LaunchedEffect(countdown) {
@@ -98,7 +109,8 @@ fun SosDialog(repository: Repository, recipients: String, onClose: () -> Unit) {
         properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = false, dismissOnClickOutside = false)
     ) {
         Column(
-            Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(24.dp),
+            Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+                .verticalScroll(rememberScrollState()).padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically)
         ) {
@@ -120,7 +132,8 @@ fun SosDialog(repository: Repository, recipients: String, onClose: () -> Unit) {
                         if (location != null) "📍 Konumun gönderildi." else "📍 Konum aranıyor...",
                         style = MaterialTheme.typography.bodySmall
                     )
-                    Spacer(Modifier.height(16.dp))
+                    Call112Button(place)
+                    Spacer(Modifier.height(8.dp))
                     Button(
                         onClick = { repository.cancelSos(); onClose() },
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary),
@@ -152,9 +165,28 @@ fun SosDialog(repository: Repository, recipients: String, onClose: () -> Unit) {
                             color = MaterialTheme.colorScheme.error
                         )
                     }
+                    Call112Button(place)
                     OutlinedButton(onClick = onClose, modifier = Modifier.fillMaxWidth()) { Text("Vazgeç") }
                 }
             }
+        }
+    }
+}
+
+/** 112'yi arar; konum bulunduysa görevliye söylemek için ekranda yazar. */
+@Composable
+private fun Call112Button(place: String?) {
+    val context = LocalContext.current
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        OutlinedButton(onClick = { dial112(context) }, modifier = Modifier.fillMaxWidth().height(56.dp)) {
+            Text("📞 112 Acil'i ara", fontSize = 20.sp, color = SosRed)
+        }
+        if (place != null) {
+            Text(
+                "Görevliye söyle: $place",
+                style = MaterialTheme.typography.bodySmall,
+                textAlign = TextAlign.Center
+            )
         }
     }
 }
@@ -254,6 +286,11 @@ fun SosAlertUi(repository: Repository) {
                 colors = white,
                 modifier = Modifier.fillMaxWidth().height(64.dp)
             ) { Text("📞 Ara", fontSize = 22.sp) }
+            Button(
+                onClick = { dial112(context) },
+                colors = white,
+                modifier = Modifier.fillMaxWidth().height(56.dp)
+            ) { Text("🚑 112 Acil'i ara", fontSize = 18.sp) }
             if (alert.lat != null && alert.lon != null) {
                 Button(
                     onClick = {
@@ -274,4 +311,30 @@ fun SosAlertUi(repository: Repository) {
             ) { Text("Gördüm, alarmı sustur", color = Color.White, fontSize = 18.sp) }
         }
     }
+}
+
+/** SOS'un gideceği kişiler, ekranda gösterilecek biçimde. */
+fun sosRecipients(repository: Repository, data: Snapshot): String {
+    val contacts = data.contacts.filter { it.relation == Relation.ACCEPTED }
+    val chosen = contacts.filter { it.person.id in repository.settings.sosIds }
+    return if (chosen.isEmpty()) "Bütün kişilerin (${contacts.size})" else chosen.joinToString { it.person.name }
+}
+
+/** 112'yi tuşlanmış olarak açar; Android uygulamaların acil numarayı kendisinin aramasına izin vermez. */
+fun dial112(context: Context) {
+    runCatching { context.startActivity(Intent(Intent.ACTION_DIAL, "tel:112".toUri())) }
+}
+
+/** "Atatürk Cd. No:5, Kadıköy" gibi; adres bulunamazsa koordinat. */
+suspend fun describeLocation(context: Context, location: Location): String {
+    val coordinates = String.format(Locale.ROOT, "%.5f, %.5f", location.latitude, location.longitude)
+    val address = withContext(Dispatchers.IO) {
+        runCatching {
+            if (!Geocoder.isPresent()) return@runCatching null
+            @Suppress("DEPRECATION")
+            Geocoder(context, Locale.forLanguageTag("tr")).getFromLocation(location.latitude, location.longitude, 1)
+                ?.firstOrNull()?.getAddressLine(0)
+        }.getOrNull()
+    }
+    return address?.let { "$it\n($coordinates)" } ?: coordinates
 }
