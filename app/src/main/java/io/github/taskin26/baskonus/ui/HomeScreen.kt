@@ -43,11 +43,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.taskin26.baskonus.Contact
 import io.github.taskin26.baskonus.ConversationKey
 import io.github.taskin26.baskonus.Invite
 import io.github.taskin26.baskonus.Kind
+import io.github.taskin26.baskonus.Locator
 import io.github.taskin26.baskonus.PhoneBook
 import io.github.taskin26.baskonus.Presence
 import io.github.taskin26.baskonus.Relation
@@ -496,9 +498,10 @@ fun PickPeopleDialog(
 
 @Composable
 private fun MessagesTab(repository: Repository, data: Snapshot) {
+    val context = LocalContext.current
     val playingId by repository.playingId.collectAsStateWithLifecycle()
     LaunchedEffect(data.messages) { // Emoji görülünce okunmuş sayılır
-        data.messages.filter { it.emoji != null && !it.heard }
+        data.messages.filter { it.emoji != null && it.lat == null && !it.heard }
             .forEach { repository.action("message_heard", "id" to it.id) }
     }
     if (data.messages.isEmpty()) {
@@ -517,7 +520,14 @@ private fun MessagesTab(repository: Repository, data: Snapshot) {
                 },
                 trailingContent = {
                     Row {
-                        if (message.emoji != null) {
+                        if (message.lat != null && message.lon != null) {
+                            TextButton(onClick = {
+                                repository.action("message_heard", "id" to message.id)
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Locator.mapUrl(message.lat, message.lon).toUri()))
+                                }
+                            }) { Text("📍 Harita") }
+                        } else if (message.emoji != null) {
                             Text(message.emoji, style = MaterialTheme.typography.headlineMedium)
                         } else {
                             TextButton(onClick = { repository.toggleMessage(message) }) {

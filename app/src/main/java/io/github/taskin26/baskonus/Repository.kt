@@ -159,6 +159,66 @@ class Repository(context: Context) {
         if (talking) socket.sendAudio(frame)
     }
 
+    // --- Konum ---
+
+    /** Servis, konum gelince bildirim göstermek için dinler: gönderen, enlem, boylam. */
+    var onLocation: ((from: String, lat: Double, lon: Double) -> Unit)? = null
+
+    /** O anki konumu kişiye ya da gruba gönderir. */
+    fun sendLocation(key: ConversationKey) {
+        if (!connected.value) return show("Henüz bağlı değil")
+        show("📍 Konum bulunuyor...")
+        scope.launch {
+            val location = Locator.current(appContext)
+                ?: return@launch show("Konum bulunamadı. Telefonun konum ayarı açık mı?")
+            socket.send(
+                "location", "kind" to key.kind.wire, "id" to key.id,
+                "lat" to location.latitude, "lon" to location.longitude, "acc" to location.accuracy.toDouble()
+            )
+        }
+    }
+
+    // --- Geçmiş ---
+
+    /** Son 24 saatte konuşulanlar; alınamazsa null. */
+    suspend fun history(key: ConversationKey): List<VoiceMessage>? = try {
+        parseHistory(api.call("history", token.value, "kind" to key.kind.wire, "id" to key.id), key)
+            .map { it.copy(senderName = if (it.senderId == snapshot.value?.me?.id) "Sen" else nameOf(it.senderId, it.senderName)) }
+    } catch (e: IOException) {
+        show(e.message ?: "Geçmiş alınamadı")
+        null
+    }
+
+    // --- Kulaklık düğmesi ---
+
+    private val _headsetTalk = MutableStateFlow(settings.headsetTalk)
+    /** Servis açıkken kulaklık düğmesini dinler. */
+    val headsetTalk = _headsetTalk.asStateFlow()
+    private var headsetPressAt = 0L
+    private var headsetStarted = false
+
+    fun setHeadsetTalk(on: Boolean) {
+        settings.headsetTalk = on
+        _headsetTalk.value = on
+    }
+
+    /** Kısa basış aç/kapa; basılı tutup bırakınca da kapanır. Son konuşulan kişiye ya da gruba gider. */
+    fun onHeadsetButton(down: Boolean) {
+        val state = talk.value
+        if (down) {
+            headsetStarted = false
+            if (state is TalkState.Requesting || state is TalkState.Talking) return stopTalking()
+            if (state is TalkState.Hearing) return
+            val key = settings.lastTalk ?: return show("Önce uygulamadan biriyle bir kez konuş")
+            headsetPressAt = SystemClock.elapsedRealtime()
+            headsetStarted = true
+            startTalking(key)
+        } else if (headsetStarted && SystemClock.elapsedRealtime() - headsetPressAt > 700) {
+            headsetStarted = false
+            stopTalking()
+        }
+    }
+
     // --- Gece sessiz saatleri ---
 
     private var sentQuiet: Boolean? = null
@@ -332,6 +392,11 @@ class Repository(context: Context) {
         val type = event.optString("type")
         if (type.startsWith("call_")) return call.onEvent(type, event)
         if (type.startsWith("sos")) return onSosEvent(type, event)
+        if (type == "location") {
+            val from = nameOf(event.optInt("fromId"), event.getString("from"))
+            show("📍 $from konumunu gönderdi")
+            return onLocation?.invoke(from, event.getDouble("lat"), event.getDouble("lon")) ?: Unit
+        }
         when (type) {
             "ready" -> {
                 _connected.value = true
@@ -474,6 +539,7 @@ class Repository(context: Context) {
         stopClip()
         if (settings.availableWhenTalking && snapshot.value?.me?.busy == true) setBusy(false)
         _talk.value = TalkState.Requesting(key, sound)
+        settings.lastTalk = key
         pendingStarts++
         socket.send("talk_start", "kind" to key.kind.wire, "id" to key.id)
     }

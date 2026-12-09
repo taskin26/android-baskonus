@@ -1,7 +1,7 @@
 /**
  * Canlı konuşma. İstemci önce {type:'auth', token} gönderir.
  * İstemciden: talk_start {kind:'user'|'group', id}, talk_stop, keepalive, ikili ses çerçeveleri
- *             emoji {kind, id, emoji}, nudge {id}, quiet {on}
+ *             emoji {kind, id, emoji}, nudge {id}, quiet {on}, location {kind, id, lat, lon, acc}
  *             sos {ids?, lat?, lon?, acc?}, sos_location {lat, lon, acc}, sos_cancel, sos_seen {fromId}
  * Sunucudan:  emoji {from, kind, id, emoji}, nudge {from, kind, id}, ready, auth_failed, refresh, talk_granted {live, missed}, talk_denied {reason},
  *             talk_ended {reason}, notice {text}, hear_start {from, kind, id, name}, hear_end
@@ -29,6 +29,7 @@ const emojiLimit = new Limiter(60, 10 * 60 * 1000);
 const nudgePairs = new Limiter(1, 15 * 1000);
 const nudgeLimit = new Limiter(20, 60 * 60 * 1000);
 const sosLimit = new Limiter(3, 10 * 60 * 1000);
+const locationLimit = new Limiter(20, 10 * 60 * 1000);
 const SOS_KEEP_MS = 30 * 60 * 1000; // Bu süre içinde bağlanan alıcıya SOS yine ulaşır
 
 const sosAlerts = new Map(); // gönderenin id'si -> açık SOS
@@ -108,7 +109,7 @@ async function startTalk(ws, { kind, id }) {
 
   const now = Date.now();
   const talk = {
-    speaker: ws, groupId: target.groupId || null, live: new Set(), missed: new Set(),
+    speaker: ws, groupId: target.groupId || null, live: new Set(), missed: new Set(), heardBy: new Set(),
     frames: [], startedAt: now, lastAudioAt: now
   };
   for (const userId of target.recipients) {
@@ -116,6 +117,7 @@ async function startTalk(ws, { kind, id }) {
     if (peer && available(peer) && !peer.hearing && !peer.talk &&
         !calls.inCall(userId)) {
       talk.live.add(peer);
+      talk.heardBy.add(userId);
       peer.hearing = talk;
       send(peer, { type: 'hear_start', from: displayName(ws.user), fromId: ws.user.id, ...target.conversation });
     } else {
@@ -140,28 +142,30 @@ function endTalk(ws, reason) {
   if (talk.groupId && talk.frames.length) {
     countTalk(talk).catch((err) => console.warn('Süre yazılamadı:', err.message));
   }
-  storeMissed(talk).catch((err) => console.error('Ses kaydedilemedi:', err.message));
+  storeTalk(talk).catch((err) => console.error('Ses kaydedilemedi:', err.message));
 }
 
-async function storeMissed(talk) {
+/** Kaçıranlar için sesli mesaj, duyanlar için 24 saatlik geçmiş. */
+async function storeTalk(talk) {
   const durationMs = talk.frames.length * FRAME_MS;
-  if (!talk.missed.size || durationMs < MIN_STORED_MS) return;
   const sender = talk.speaker.user;
-  const ids = [...talk.missed];
+  const missed = [...talk.missed];
+  const live = [...talk.heardBy].filter((id) => !talk.missed.has(id));
+  if ((!missed.length && !live.length) || durationMs < MIN_STORED_MS || !sender) return;
   const audio = Buffer.concat(talk.frames);
   const [{ used }] = await db.rows(
     'SELECT coalesce(sum(octet_length(audio)), 0)::int AS used FROM messages WHERE sender_id = $1', [sender.id]);
   if (used + audio.length > MAX_STORED_PER_SENDER) {
-    send(talk.speaker, { type: 'notice', text: 'Sesli mesaj kotan doldu, mesaj bırakılamadı' });
+    if (missed.length) send(talk.speaker, { type: 'notice', text: 'Sesli mesaj kotan doldu, mesaj bırakılamadı' });
     return;
   }
   // Konuşma sırasında hesabını silen alıcı kaydı bozmasın diye alıcılar users üzerinden seçilir
   await db.rows(`WITH m AS (
       INSERT INTO messages (sender_id, group_id, audio, duration_ms) VALUES ($1, $2, $3, $4) RETURNING id)
-    INSERT INTO message_recipients (message_id, user_id)
-    SELECT m.id, u.id FROM m, users u WHERE u.id = ANY($5)`,
-  [sender.id, talk.groupId, audio, durationMs, ids]);
-  refresh(ids);
+    INSERT INTO message_recipients (message_id, user_id, live, heard)
+    SELECT m.id, u.id, u.id = ANY($6), u.id = ANY($6) FROM m, users u WHERE u.id = ANY($5) OR u.id = ANY($6)`,
+  [sender.id, talk.groupId, audio, durationMs, missed, live]);
+  if (missed.length) refresh(missed);
 }
 
 /** Haftanın gevezesi için grup konuşma süresini toplar. */
@@ -215,6 +219,36 @@ async function nudge(ws, { id }) {
   nudgeLimit.add(ws.user.id);
   send(peer, { type: 'nudge', from: displayName(ws.user), fromId: ws.user.id, ...target.conversation });
   return notice('Dürttün 👉');
+}
+
+/** Konumu birebir ya da gruba gönderir; herkesin geçmişine, kaçıranların Kaçırılan listesine düşer. */
+async function sendLocation(ws, message) {
+  const notice = (text) => send(ws, { type: 'notice', text });
+  const location = cleanLocation(message);
+  if (location.lat === undefined) return notice('Konum alınamadı');
+  if (locationLimit.blocked(ws.user.id)) return notice('Çok sık konum gönderdin, biraz bekle');
+  locationLimit.add(ws.user.id);
+  const target = await resolveTarget(ws.user, message.kind, message.id);
+  if (!target) return notice('Bu kişiye veya gruba gönderemezsin');
+  const live = [];
+  const missed = [];
+  for (const userId of target.recipients) {
+    const peer = online.get(userId);
+    if (peer && available(peer)) {
+      live.push(userId);
+      send(peer, { type: 'location', from: displayName(ws.user), fromId: ws.user.id, ...target.conversation, ...location });
+    } else {
+      missed.push(userId);
+    }
+  }
+  await db.rows(`WITH m AS (
+      INSERT INTO messages (sender_id, group_id, audio, duration_ms, emoji, lat, lon)
+      VALUES ($1, $2, '', 0, '📍', $3, $4) RETURNING id)
+    INSERT INTO message_recipients (message_id, user_id, live, heard)
+    SELECT m.id, u.id, u.id = ANY($6), u.id = ANY($6) FROM m, users u WHERE u.id = ANY($5) OR u.id = ANY($6)`,
+  [ws.user.id, target.groupId || null, location.lat, location.lon, missed, live]);
+  if (missed.length) refresh(missed);
+  return notice('📍 Konumun gönderildi');
 }
 
 // --- Acil durum ---
@@ -431,6 +465,7 @@ function attach(server, api) {
         if (message.type === 'emoji') return sendEmoji(ws, message);
         if (message.type === 'nudge') return nudge(ws, message);
         if (message.type === 'quiet') return setQuiet(ws, message.on, api);
+        if (message.type === 'location') return sendLocation(ws, message);
         if (message.type === 'sos') return sendSos(ws, message);
         if (message.type === 'sos_location') return updateSos(ws, message);
         if (message.type === 'sos_cancel') return cancelSos(ws);

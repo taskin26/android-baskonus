@@ -250,11 +250,11 @@ const authed = {
         WHERE m.group_id IN (SELECT group_id FROM group_members WHERE user_id = $1)
         ORDER BY lower(u.name)`, [user.id]),
       db.rows(`SELECT m.id, m.sender_id AS "senderId", u.name, u.emoji AS "senderEmoji", m.emoji, m.group_id AS "groupId",
-          g.name AS "groupName", m.duration_ms AS "durationMs", r.heard,
+          g.name AS "groupName", m.duration_ms AS "durationMs", r.heard, m.lat, m.lon,
           (extract(epoch FROM m.created_at) * 1000)::float8 AS "createdAt"
         FROM message_recipients r JOIN messages m ON m.id = r.message_id
         JOIN users u ON u.id = m.sender_id LEFT JOIN groups g ON g.id = m.group_id
-        WHERE r.user_id = $1 ORDER BY m.id DESC LIMIT 100`, [user.id]),
+        WHERE r.user_id = $1 AND NOT r.live ORDER BY m.id DESC LIMIT 100`, [user.id]),
       user.phone !== adminPhone ? [] : db.rows(`SELECT u.id, u.name, u.phone
         FROM password_resets r JOIN users u ON u.id = r.user_id
         WHERE r.code_hash IS NULL AND r.expires_at > now() ORDER BY r.expires_at`),
@@ -519,11 +519,35 @@ const authed = {
 
   /** Ham ses verisini (Buffer) döner. */
   async message_audio(user, body) {
-    const [row] = await db.rows(`SELECT m.audio FROM messages m
-      JOIN message_recipients r ON r.message_id = m.id
-      WHERE m.id = $1 AND r.user_id = $2`, [cleanId(body.id), user.id]);
+    const [row] = await db.rows(`SELECT m.audio FROM messages m WHERE m.id = $1 AND (m.sender_id = $2
+      OR EXISTS (SELECT 1 FROM message_recipients r WHERE r.message_id = m.id AND r.user_id = $2))`,
+    [cleanId(body.id), user.id]);
     if (!row) fail(404, 'Ses kaydı bulunamadı');
     return row.audio;
+  },
+
+  /** Bir kişiyle ya da grupta son 24 saatte konuşulanlar ve gönderilen konumlar, eskiden yeniye. */
+  async history(user, body) {
+    const id = cleanId(body.id);
+    const columns = `SELECT m.id, m.sender_id AS "senderId", u.name, u.emoji AS "senderEmoji",
+        m.duration_ms AS "durationMs", m.lat, m.lon, (extract(epoch FROM m.created_at) * 1000)::float8 AS "createdAt"
+      FROM messages m JOIN users u ON u.id = m.sender_id
+      WHERE m.created_at > now() - interval '1 day' AND (m.emoji IS NULL OR m.lat IS NOT NULL)`;
+    let rows;
+    if (body.kind === 'group') {
+      await requireMember(id, user.id);
+      rows = await db.rows(`${columns} AND m.group_id = $1 ORDER BY m.id DESC LIMIT 100`, [id]);
+    } else {
+      rows = await db.rows(`${columns} AND m.group_id IS NULL AND (
+          (m.sender_id = $1 AND EXISTS (SELECT 1 FROM message_recipients r WHERE r.message_id = m.id AND r.user_id = $2))
+          OR (m.sender_id = $2 AND EXISTS (SELECT 1 FROM message_recipients r WHERE r.message_id = m.id AND r.user_id = $1)))
+        ORDER BY m.id DESC LIMIT 100`, [user.id, id]);
+    }
+    return {
+      items: rows.reverse().map(({ name, senderEmoji, ...m }) => ({
+        ...m, senderName: displayName({ name, emoji: senderEmoji })
+      }))
+    };
   },
 
   async message_heard(user, body) {

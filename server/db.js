@@ -82,6 +82,12 @@ CREATE TABLE IF NOT EXISTS message_recipients (
   PRIMARY KEY (message_id, user_id)
 );
 CREATE INDEX IF NOT EXISTS message_recipients_user ON message_recipients (user_id);
+-- live: canlı duyuldu, yalnızca 24 saatlik geçmişte görünür; Kaçırılan listesine girmez
+ALTER TABLE message_recipients ADD COLUMN IF NOT EXISTS live BOOLEAN NOT NULL DEFAULT false;
+-- Konum iletisi
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS lat DOUBLE PRECISION;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS lon DOUBLE PRECISION;
+CREATE INDEX IF NOT EXISTS messages_group ON messages (group_id, created_at);
 `;
 
 async function rows(sql, params) {
@@ -109,7 +115,9 @@ async function cleanup() {
   await pool.query('DELETE FROM invites WHERE expires_at < now()');
   await pool.query('DELETE FROM password_resets WHERE expires_at < now()');
   await pool.query(`DELETE FROM messages m WHERE created_at < now() - interval '7 days'
-    OR NOT EXISTS (SELECT 1 FROM message_recipients r WHERE r.message_id = m.id)`);
+    OR NOT EXISTS (SELECT 1 FROM message_recipients r WHERE r.message_id = m.id)
+    OR (created_at < now() - interval '1 day'
+      AND NOT EXISTS (SELECT 1 FROM message_recipients r WHERE r.message_id = m.id AND NOT r.live))`);
 }
 
 module.exports = {

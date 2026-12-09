@@ -100,6 +100,13 @@ fun SettingsScreen(repository: Repository, onBack: () -> Unit) {
         SwitchRow(
             "Ses tuşlarıyla konuş", "Kapalıyken ses tuşları sesi ayarlar.", settings.volumeKeysTalk
         ) { settings.volumeKeysTalk = it }
+        SwitchRow(
+            "Kulaklık düğmesiyle konuş",
+            "Kulaklığın düğmesine bir kez bas: son konuştuğun kişiye konuşmaya başlarsın, tekrar bas: biter. " +
+                "Açıkken bu düğme müziği durdurmaz.",
+            settings.headsetTalk,
+            repository::setHeadsetTalk
+        )
         SwitchRow("Telefon sessizdeyken Meşgul ol", null, settings.busyWhenSilent) {
             settings.busyWhenSilent = it
             repository.applySilentMode()

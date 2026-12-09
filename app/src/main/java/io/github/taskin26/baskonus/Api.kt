@@ -69,7 +69,10 @@ data class VoiceMessage(
     val createdAt: Long,
     val heard: Boolean,
     /** Doluysa ses yerine emoji gönderilmiştir. */
-    val emoji: String?
+    val emoji: String?,
+    /** Konum iletisi. */
+    val lat: Double? = null,
+    val lon: Double? = null
 ) {
     val title get() = if (groupName != null) "$senderName • $groupName" else senderName
 }
@@ -209,7 +212,9 @@ fun parseSnapshot(json: JSONObject) = Snapshot(
             durationMs = it.getInt("durationMs"),
             createdAt = it.getLong("createdAt"),
             heard = it.getBoolean("heard"),
-            emoji = it.textOrNull("emoji")
+            emoji = it.textOrNull("emoji"),
+            lat = it.doubleOrNull("lat"),
+            lon = it.doubleOrNull("lon")
         )
     },
     resetRequests = json.optJSONArray("resetRequests")?.map {
@@ -224,3 +229,23 @@ fun Snapshot.birthdaysToday(): List<Person> {
         .filter { it.id != me.id && it.birthday == today }
         .distinctBy { it.id }
 }
+
+private fun JSONObject.doubleOrNull(key: String) = if (has(key) && !isNull(key)) getDouble(key) else null
+
+/** Son 24 saatin konuşmaları; eskiden yeniye. */
+fun parseHistory(json: JSONObject, key: ConversationKey): List<VoiceMessage> =
+    json.getJSONArray("items").map {
+        VoiceMessage(
+            id = it.getInt("id"),
+            from = key,
+            senderId = it.getInt("senderId"),
+            senderName = it.getString("senderName"),
+            groupName = null,
+            durationMs = it.getInt("durationMs"),
+            createdAt = it.getLong("createdAt"),
+            heard = true,
+            emoji = null,
+            lat = it.doubleOrNull("lat"),
+            lon = it.doubleOrNull("lon")
+        )
+    }

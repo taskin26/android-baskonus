@@ -15,6 +15,8 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.AudioManager
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.wifi.WifiManager
@@ -26,9 +28,11 @@ import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.util.Log
+import android.view.KeyEvent
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -53,6 +57,11 @@ class PttService : Service() {
         private const val SOS_CHANNEL_ID = "sos"
         private const val SOS_NOTIFICATION_ID = 4
         private const val BIRTHDAY_NOTIFICATION_ID = 5
+        private const val LOCATION_NOTIFICATION_ID = 6
+        private val HEADSET_KEYS = setOf(
+            KeyEvent.KEYCODE_HEADSETHOOK, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+            KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE
+        )
         /** Kimse "Gördüm" demezse alarm bu kadar çalar, bildirim kalır. */
         private const val SOS_RING_MS = 5 * 60_000L
         private const val ACTION_REJECT = "reject"
@@ -146,6 +155,12 @@ class PttService : Service() {
                 sosAlarm.start()
                 delay(SOS_RING_MS)
                 sosAlarm.stop()
+            }
+        }
+        repository.onLocation = ::showLocation
+        scope.launch {
+            repository.headsetTalk.collect { on ->
+                if (on) startHeadset() else stopHeadset()
             }
         }
         scope.launch { // Gece sessiz saati başlayınca ve bitince
@@ -253,6 +268,57 @@ class PttService : Service() {
 
     private var ringer: Ringer? = null
     private var sosAlarm: SosAlarm? = null
+    private var mediaSession: MediaSession? = null
+
+    /** Kulaklığın düğmesi bu oturuma gelir. Müzik uygulaması çalarken düğme onda kalabilir. */
+    private fun startHeadset() {
+        if (mediaSession != null) return
+        mediaSession = MediaSession(this, "baskonus").apply {
+            setCallback(object : MediaSession.Callback() {
+                override fun onMediaButtonEvent(intent: Intent): Boolean {
+                    val event = if (Build.VERSION.SDK_INT >= 33) {
+                        intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
+                    } else {
+                        @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT)
+                    }
+                    if (event == null || event.keyCode !in HEADSET_KEYS) return super.onMediaButtonEvent(intent)
+                    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) repository.onHeadsetButton(true)
+                    if (event.action == KeyEvent.ACTION_UP) repository.onHeadsetButton(false)
+                    return true
+                }
+            })
+            setPlaybackState(
+                PlaybackState.Builder()
+                    .setActions(PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE)
+                    .setState(PlaybackState.STATE_PLAYING, 0, 1f)
+                    .build()
+            )
+            isActive = true
+        }
+    }
+
+    private fun stopHeadset() {
+        mediaSession?.run {
+            isActive = false
+            release()
+        }
+        mediaSession = null
+    }
+
+    private fun showLocation(from: String, lat: Double, lon: Double) {
+        val open = PendingIntent.getActivity(
+            this, 8, Intent(Intent.ACTION_VIEW, Locator.mapUrl(lat, lon).toUri()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val notification = NotificationCompat.Builder(this, EMOJI_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_mic)
+            .setContentTitle("📍 $from konumunu gönderdi")
+            .setContentText("Haritada görmek için dokun")
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .build()
+        getSystemService(NotificationManager::class.java).notify(LOCATION_NOTIFICATION_ID, notification)
+    }
 
     private fun showSos(alerts: List<SosAlert>) {
         val notifications = getSystemService(NotificationManager::class.java)
@@ -385,6 +451,8 @@ class PttService : Service() {
         scope.cancel()
         repository.onPoke = null
         repository.onSos = null
+        repository.onLocation = null
+        stopHeadset()
         sosAlarm?.stop()
         getSystemService(NotificationManager::class.java).cancel(SOS_NOTIFICATION_ID)
         repository.call.hangUp()

@@ -405,6 +405,38 @@ test('SOS', async () => {
   for (const w of [wa, wb, wc, wd]) w.close();
 });
 
+test('24 saatlik geçmiş ve konum', async () => {
+  const [a, b, c] = [await user('Hale'), await user('İpek'), await user('Jale')];
+  await befriend(a, b);
+  const [wa, wb] = [await connect(a), await connect(b)];
+  assert.equal((await talk(wa, 'user', b.id)).live, 1); // canlı duyuldu
+  await wb.next('hear_start');
+  await new Promise((r) => { setTimeout(r, 300); }); // konuşma bitsin
+  wb.close();
+  await until(async () => (await a.api('state')).contacts[0].presence === 'offline');
+  await talk(wa, 'user', b.id); // kaçırıldı
+  await until(async () => (await b.api('state')).messages.length === 1);
+  wa.json({ type: 'location', kind: 'user', id: b.id, lat: 39.92, lon: 32.85, acc: 20 });
+  assert.match((await wa.next('notice')).text, /Konum/);
+  const history = await until(async () => {
+    const h = await b.api('history', { kind: 'user', id: a.id });
+    return h.items.length === 3 && h;
+  });
+  assert.deepEqual(history.items.map((m) => [m.senderId, m.lat ?? null]), [[a.id, null], [a.id, null], [a.id, 39.92]]);
+  // Gönderen de kendi geçmişini görür ve dinleyebilir
+  const own = await a.api('history', { kind: 'user', id: b.id });
+  assert.equal(own.items.length, 3);
+  assert.equal((await post('message_audio', { id: own.items[0].id }, a.token)).status, 200);
+  // Kaçırılan listesinde canlı duyulan yok
+  const missed = (await b.api('state')).messages;
+  assert.deepEqual(missed.map((m) => m.emoji ?? 'ses'), ['📍', 'ses']);
+  assert.equal(missed[0].lat, 39.92);
+  // Üçüncü kişi göremez
+  assert.equal((await c.api('history', { kind: 'user', id: a.id })).items.length, 0);
+  assert.equal((await post('message_audio', { id: own.items[0].id }, c.token)).status, 404);
+  wa.close();
+});
+
 test('grup konuşması', async () => {
   const [a, b, c, d] = [await user('Ali'), await user('Bora'), await user('Cem'), await user('Derya')];
   await befriend(a, b);

@@ -43,6 +43,15 @@ class AppSettings(context: Context) {
         get() = prefs.getInt("quietEnd", 7 * 60)
         set(value) = prefs.edit { putInt("quietEnd", value) }
 
+    var headsetTalk by flag("headsetTalk", false)
+
+    /** Kulaklık düğmesi bu sohbete konuşur. */
+    var lastTalk: ConversationKey?
+        get() = prefs.getString("lastTalk", null)?.split(':')?.takeIf { it.size == 2 }?.let { (kind, id) ->
+            Kind.entries.find { it.name == kind }?.let { k -> id.toIntOrNull()?.let { ConversationKey(k, it) } }
+        }
+        set(value) = prefs.edit { putString("lastTalk", value?.let { "${it.kind.name}:${it.id}" }) }
+
     /** SOS kimlere gitsin; boşsa bütün kişilerime. */
     var sosIds: List<Int>
         get() = prefs.getString("sosIds", "").orEmpty().split(',').mapNotNull { it.toIntOrNull() }

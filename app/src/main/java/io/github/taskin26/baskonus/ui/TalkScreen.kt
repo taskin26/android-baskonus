@@ -1,6 +1,9 @@
 package io.github.taskin26.baskonus.ui
 
+import android.Manifest
 import android.view.HapticFeedbackConstants
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -48,6 +51,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.taskin26.baskonus.CallActivity
 import io.github.taskin26.baskonus.ConversationKey
 import io.github.taskin26.baskonus.Kind
+import io.github.taskin26.baskonus.Locator
 import io.github.taskin26.baskonus.Presence
 import io.github.taskin26.baskonus.Relation
 import io.github.taskin26.baskonus.Repository
@@ -79,6 +83,10 @@ fun TalkScreen(
     var havingFun by remember { mutableStateOf(false) }
     var addingMember by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
+    var showingHistory by remember { mutableStateOf(false) }
+    val askLocation = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (Locator.isAllowed(context)) repository.sendLocation(key)
+    }
 
     Column(
         Modifier.fillMaxSize().padding(16.dp),
@@ -150,7 +158,15 @@ fun TalkScreen(
                 OutlinedButton(enabled = connected, onClick = { repository.nudge(key) }) { Text("👉 Dürt") }
             }
         }
+        if (!locked) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(enabled = connected, onClick = {
+                if (Locator.isAllowed(context)) repository.sendLocation(key)
+                else askLocation.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+            }) { Text("📍 Konumum") }
+            OutlinedButton(onClick = { showingHistory = true }) { Text("🕘 Son 24 saat") }
+        }
     }
+    if (showingHistory) HistorySheet(repository, key) { showingHistory = false }
 
     if (havingFun) FunSheet(repository, key) { havingFun = false }
     if (renaming && contact != null) RenameDialog(repository, contact) { renaming = false }
