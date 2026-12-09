@@ -236,12 +236,15 @@ fun SosAlertUi(repository: Repository) {
                 "${alert.from}\nacil durum bildirdi!",
                 color = Color.White,
                 fontSize = 30.sp,
+                lineHeight = 38.sp,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center
             )
             Text(
                 remember(alert.at, now) {
-                    DateUtils.getRelativeTimeSpanString(alert.at, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString()
+                    val ago = System.currentTimeMillis() - alert.at
+                    if (ago < 60_000) "Az önce"
+                    else DateUtils.getRelativeTimeSpanString(alert.at, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString()
                 },
                 color = Color.White
             )

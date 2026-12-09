@@ -220,7 +220,7 @@ class Repository(context: Context) {
     }
 
     private fun onSosEvent(type: String, event: JSONObject) {
-        val fromId = event.getInt("fromId")
+        val fromId = event.optInt("fromId") // sos_sent'te yoktur
         fun JSONObject.location(old: SosAlert?) = if (has("lat")) Triple(getDouble("lat"), getDouble("lon"), optInt("acc").takeIf { has("acc") && !isNull("acc") })
         else Triple(old?.lat, old?.lon, old?.accuracy)
         when (type) {
