@@ -28,6 +28,7 @@ const enabled = () => account !== null;
 
 async function load() {
   if (!enabled()) return;
+  console.log(`Telefon uyandırma açık (Firebase projesi: ${account.project_id})`);
   for (const row of await db.rows('SELECT id, push_token FROM users WHERE push_token IS NOT NULL')) {
     tokens.set(row.id, row.push_token);
   }
