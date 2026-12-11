@@ -21,7 +21,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
@@ -92,22 +94,30 @@ fun TalkScreen(
         if (Locator.isAllowed(context)) repository.sendLocation(key)
     }
 
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    // Bas-konuş dairesi ekran yüksekliğine göre; büyük yazı ve yakınlaştırmada sığmazsa ekran kayar
+    val pttSide = (maxHeight * 0.32f).coerceIn(150.dp, 240.dp).coerceAtMost(maxWidth * 0.8f)
     Column(
-        Modifier.fillMaxSize().padding(16.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text(if (locked) "Kapat" else "‹ Geri") }
-            Spacer(Modifier.weight(1f))
-            if (locked) {
-                // Kilitli telefonda kişi ve grup değiştirilemesin
-            } else if (contact != null) {
-                TextButton(onClick = { renaming = true }) { Text("Ad ver") }
-                TextButton(onClick = { confirming = "remove" }) { Text("Sil") }
-                TextButton(onClick = { confirming = "block" }) { Text("Engelle") }
-            } else {
-                TextButton(onClick = { addingMember = true }) { Text("Kişi ekle") }
-                TextButton(onClick = { confirming = "leave" }) { Text("Ayrıl") }
+        FlowRow(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            itemVerticalAlignment = Alignment.CenterVertically
+        ) {
+            TextButton(onClick = onBack) { Text(if (locked) "Kapat" else "‹ Geri", maxLines = 1) }
+            Row {
+                if (locked) {
+                    // Kilitli telefonda kişi ve grup değiştirilemesin
+                } else if (contact != null) {
+                    TextButton(onClick = { renaming = true }) { Text("Ad ver", maxLines = 1) }
+                    TextButton(onClick = { confirming = "remove" }) { Text("Sil", maxLines = 1) }
+                    TextButton(onClick = { confirming = "block" }) { Text("Engelle", maxLines = 1) }
+                } else {
+                    TextButton(onClick = { addingMember = true }) { Text("Kişi ekle", maxLines = 1) }
+                    TextButton(onClick = { confirming = "leave" }) { Text("Ayrıl", maxLines = 1) }
+                }
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -140,14 +150,9 @@ fun TalkScreen(
             minLines = 2
         )
         // Küçük ekranda düğme küçülür, diğer her şey görünür kalır
-        BoxWithConstraints(
-            Modifier.weight(1f).fillMaxWidth().padding(vertical = 12.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            // Yer ne kadarsa o kadar: hiçbir zaman yazıların üstüne taşmaz
-            val side = minOf(maxWidth, maxHeight, 240.dp)
+        Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
             PttButton(
-                size = side,
+                size = pttSide,
                 talk = talk,
                 enabled = connected,
                 onPress = { onTalk(key) },
@@ -183,6 +188,7 @@ fun TalkScreen(
             }) { Text("📍 Konumum") }
             OutlinedButton(onClick = { showingHistory = true }) { Text("🕘 Son 24 saat") }
         }
+    }
     }
     if (showingHistory) HistorySheet(repository, key) { showingHistory = false }
 
