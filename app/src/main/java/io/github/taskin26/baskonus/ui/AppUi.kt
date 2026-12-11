@@ -24,6 +24,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -35,6 +36,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.taskin26.baskonus.CallActivity
@@ -71,8 +74,17 @@ private val DarkColors = darkColorScheme(
 val TalkingRed = Color(0xFFC62828)
 
 @Composable
-internal fun AppTheme(content: @Composable () -> Unit) =
-    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors, content = content)
+internal fun AppTheme(content: @Composable () -> Unit) {
+    // Çok büyük yazı ayarında ekran taşmasın; yine de telefonun ayarı kadar büyür, yalnızca %130'da durur
+    val density = LocalDensity.current
+    CompositionLocalProvider(
+        LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(MAX_FONT_SCALE))
+    ) {
+        MaterialTheme(colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors, content = content)
+    }
+}
+
+private const val MAX_FONT_SCALE = 1.3f
 
 /** Kilit ekranının üstünde gösterilen konuşma ekranı. */
 @Composable

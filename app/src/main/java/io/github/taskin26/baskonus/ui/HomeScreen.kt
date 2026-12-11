@@ -10,6 +10,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -60,6 +62,7 @@ import io.github.taskin26.baskonus.TalkState
 import io.github.taskin26.baskonus.birthdaysToday
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreen(
     repository: Repository,
@@ -77,12 +80,14 @@ fun HomeScreen(
     val unheard = data.messages.count { !it.heard }
 
     Column(Modifier.fillMaxSize()) {
-        Row(
+        // Büyük yazıda düğmeler başlığı sıkıştırmasın, sığmazsa alt satıra geçsin
+        FlowRow(
             Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
+            horizontalArrangement = Arrangement.SpaceBetween,
+            itemVerticalAlignment = Alignment.CenterVertically
         ) {
-            Column(Modifier.weight(1f)) {
-                Text("Bas Konuş", style = MaterialTheme.typography.headlineSmall)
+            Column(Modifier.padding(end = 8.dp)) {
+                Text("Bas Konuş", style = MaterialTheme.typography.headlineSmall, maxLines = 1, softWrap = false)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -99,12 +104,14 @@ fun HomeScreen(
                     )
                 }
             }
-            // Acil durumda Ayarlar'da aranmasın; göndermek için yine basılı tutmak ve geri sayım gerekir
-            TextButton(onClick = { sos = true }) {
-                Text("🆘 SOS", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+            Row {
+                // Acil durumda Ayarlar'da aranmasın; göndermek için yine basılı tutmak ve geri sayım gerekir
+                TextButton(onClick = { sos = true }) {
+                    Text("🆘 SOS", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+                TextButton(onClick = onProfile) { Text("Profilim", maxLines = 1) }
+                TextButton(onClick = onSettings) { Text("Ayarlar", maxLines = 1) }
             }
-            TextButton(onClick = onProfile) { Text("Profilim") }
-            TextButton(onClick = onSettings) { Text("Ayarlar") }
         }
         if (sos) SosDialog(repository, sosRecipients(repository, data)) { sos = false }
         newVersion?.let { UpdateBanner(repository, it) }

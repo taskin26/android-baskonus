@@ -18,8 +18,8 @@ android {
         applicationId = "io.github.taskin26.baskonus"
         minSdk = 26
         targetSdk = 36
-        versionCode = 21
-        versionName = "5.4.0"
+        versionCode = 22
+        versionName = "5.4.1"
         buildConfigField("String", "SERVER_URL", "\"$serverUrl\"")
         for (key in listOf("appId", "apiKey", "projectId", "senderId")) {
             buildConfigField("String", "FIREBASE_${key.uppercase()}", "\"${firebase(key)}\"")
