@@ -24,6 +24,8 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS photo BYTEA;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS photo_v INT NOT NULL DEFAULT 0;
 -- Doğum günü yalnızca ay ve gün: "04-23"
 ALTER TABLE users ADD COLUMN IF NOT EXISTS birthday TEXT;
+-- Google bildirim servisi (FCM) jetonu; uygulama öldürülse de telefonu uyandırmak için
+ALTER TABLE users ADD COLUMN IF NOT EXISTS push_token TEXT;
 -- status: accepted | outgoing (istek gönderdim) | incoming (bana istek geldi) | blocked
 CREATE TABLE IF NOT EXISTS contacts (
   user_id INT NOT NULL REFERENCES users ON DELETE CASCADE,

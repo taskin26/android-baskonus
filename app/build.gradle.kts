@@ -7,6 +7,9 @@ plugins {
 // Sunucu adresi uygulamaya gömülür. Değiştirmek için gradle.properties içindeki serverUrl.
 val serverUrl = providers.gradleProperty("serverUrl").get().trimEnd('/')
 
+// Firebase (telefonu uyandırma) ayarları google-services.json'dan; boşsa uyandırma kapalı kalır
+fun firebase(key: String) = providers.gradleProperty("firebase.$key").getOrElse("")
+
 android {
     namespace = "io.github.taskin26.baskonus"
     compileSdk = 36
@@ -15,9 +18,12 @@ android {
         applicationId = "io.github.taskin26.baskonus"
         minSdk = 26
         targetSdk = 36
-        versionCode = 20
-        versionName = "5.3.1"
+        versionCode = 21
+        versionName = "5.4.0"
         buildConfigField("String", "SERVER_URL", "\"$serverUrl\"")
+        for (key in listOf("appId", "apiKey", "projectId", "senderId")) {
+            buildConfigField("String", "FIREBASE_${key.uppercase()}", "\"${firebase(key)}\"")
+        }
         // Şifresiz bağlantı yalnızca yerel testte (http:// adresi verilirse) açılır
         // Emülatör testi x86_64 ister; telefonlar ARM kullanır
         ndk { abiFilters += providers.gradleProperty("abis").get().split(",") }
@@ -59,5 +65,7 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("io.github.webrtc-sdk:android:144.7559.09")
+    implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
+    implementation("com.google.firebase:firebase-messaging")
     testImplementation("junit:junit:4.13.2")
 }

@@ -1,5 +1,6 @@
 const db = require('./db');
 const realtime = require('./realtime');
+const push = require('./push');
 const mail = require('./mail');
 const { isEmoji, displayName } = require('./emoji');
 const {
@@ -318,6 +319,14 @@ const authed = {
     realtime.refresh([user.id, ...(await relatedUserIds(user.id))]);
   },
 
+  /** Telefonun Google bildirim jetonu; boşsa silinir. */
+  async set_push_token(user, body) {
+    const token = body.token ? String(body.token) : null;
+    if (token && (token.length > 4096 || !/^[\w:.-]+$/.test(token))) fail(400, 'Geçersiz jeton');
+    await push.setToken(user.id, token);
+    return { enabled: push.enabled() };
+  },
+
   /** Profil resmini değiştirir; boş gelirse siler. Telefon resmi küçültüp JPEG olarak yollar. */
   async set_photo(user, body) {
     let photo = null;
@@ -355,6 +364,7 @@ const authed = {
 
   async logout(user) {
     await db.rows('UPDATE users SET token_hash = NULL WHERE id = $1', [user.id]);
+    await push.setToken(user.id, null);
     realtime.kick(user.id);
   },
 

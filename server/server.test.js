@@ -23,6 +23,36 @@ const mailServer = http.createServer(async (req, res) => {
 });
 let nextPhone = 5000000000 + Math.floor(Math.random() * 9e8);
 
+// Google'ın giriş ve FCM uç noktalarının yerine
+const { publicKey, privateKey } = require('node:crypto').generateKeyPairSync('rsa', { modulusLength: 2048 });
+const pushes = [];
+const googleServer = http.createServer(async (req, res) => {
+  let body = '';
+  for await (const chunk of req) body += chunk;
+  if (req.url === '/token') {
+    const jwt = new URLSearchParams(body).get('assertion').split('.');
+    const ok = require('node:crypto').verify('RSA-SHA256', Buffer.from(`${jwt[0]}.${jwt[1]}`), publicKey,
+      Buffer.from(jwt[2], 'base64url'));
+    res.statusCode = ok ? 200 : 401;
+    return res.end(JSON.stringify({ access_token: 'erisim', expires_in: 3600 }));
+  }
+  const message = JSON.parse(body).message;
+  if (req.headers.authorization !== 'Bearer erisim' || !req.url.endsWith('/projects/deneme/messages:send')) {
+    res.statusCode = 401;
+    return res.end('{}');
+  }
+  if (message.token === 'olu-jeton') {
+    res.statusCode = 404;
+    return res.end('{}');
+  }
+  pushes.push(message);
+  return res.end('{}');
+});
+const FCM_ACCOUNT = JSON.stringify({
+  project_id: 'deneme', client_email: 'x@deneme.iam', token_uri: 'http://127.0.0.1:18096/token',
+  private_key: privateKey.export({ type: 'pkcs8', format: 'pem' })
+});
+
 const turnServer = http.createServer((req, res) => res.end(JSON.stringify([
   { urls: 'turn:ornek', username: 'u', credential: req.url }
 ])));
@@ -30,8 +60,9 @@ const turnServer = http.createServer((req, res) => res.end(JSON.stringify([
 test.before(async () => {
   await new Promise((r) => { turnServer.listen(18097, r); });
   await new Promise((r) => { mailServer.listen(18098, r); });
+  await new Promise((r) => { googleServer.listen(18096, r); });
   proc = spawn(process.execPath, [`${__dirname}/index.js`], {
-    env: { ...process.env, PORT, MAIL_URL: 'http://127.0.0.1:18098', MAIL_SECRET: 'gizli', TURN_URL: 'http://127.0.0.1:18097/liste', PUBLIC_URL: 'https://ornek', INVITE_CODE: INVITE, ADMIN_PHONE: ADMIN, ADMIN_RESET_CODE: 'yonetici-kodu-1', APK_BASE_URL: 'http://127.0.0.1:9/yok' }, stdio: ['ignore', 'pipe', 'inherit']
+    env: { ...process.env, PORT, MAIL_URL: 'http://127.0.0.1:18098', MAIL_SECRET: 'gizli', TURN_URL: 'http://127.0.0.1:18097/liste', PUBLIC_URL: 'https://ornek', INVITE_CODE: INVITE, ADMIN_PHONE: ADMIN, ADMIN_RESET_CODE: 'yonetici-kodu-1', APK_BASE_URL: 'http://127.0.0.1:9/yok', FCM_SERVICE_ACCOUNT: FCM_ACCOUNT, FCM_BASE_URL: 'http://127.0.0.1:18096' }, stdio: ['ignore', 'pipe', 'inherit']
   });
   await once(proc.stdout, 'data');
 });
@@ -39,6 +70,7 @@ test.after(() => {
   proc.kill();
   mailServer.close();
   turnServer.close();
+  googleServer.close();
 });
 
 async function post(method, body = {}, token = '') {
@@ -434,6 +466,45 @@ test('24 saatlik geçmiş ve konum', async () => {
   // Üçüncü kişi göremez
   assert.equal((await c.api('history', { kind: 'user', id: a.id })).items.length, 0);
   assert.equal((await post('message_audio', { id: own.items[0].id }, c.token)).status, 404);
+  wa.close();
+});
+
+test('kapalı telefonu Google ile uyandırma', async () => {
+  const [a, b, c] = [await user('Kemal'), await user('Leyla'), await user('Mert')];
+  await befriend(a, b);
+  await befriend(a, c);
+  assert.equal((await b.api('set_push_token', { token: 'leyla-jeton:1' })).enabled, true);
+  await c.api('set_push_token', { token: 'olu-jeton' });
+  assert.equal((await post('set_push_token', { token: 'boşluk var' }, b.token)).status, 400);
+  const wa = await connect(a);
+  const wakes = (reason) => pushes.filter((m) => m.data.reason === reason);
+  // Konuşma: kapalı olan uyandırılır, ses kaçırılanlara düşer
+  await talk(wa, 'user', b.id);
+  await until(async () => wakes('talk').length === 1);
+  assert.deepEqual([wakes('talk')[0].token, wakes('talk')[0].android.priority], ['leyla-jeton:1', 'HIGH']);
+  // Uygulaması silinmiş telefonun jetonu unutulur
+  await talk(wa, 'user', c.id);
+  await new Promise((r) => { setTimeout(r, 300); });
+  wa.json({ type: 'nudge', id: c.id });
+  assert.match((await wa.next('notice')).text, /Çevrimdışı, dürtülemedi/);
+  // Görüntülü arama: kapalı telefon uyanıp bağlanınca çalar
+  wa.json({ type: 'call_start', id: b.id });
+  await wa.next('call_ringing');
+  await until(async () => wakes('call').length === 1);
+  const wb = await connect(b);
+  const incoming = await wb.next('call_incoming');
+  assert.equal(incoming.id, a.id);
+  wb.json({ type: 'call_end', callId: incoming.callId });
+  await wa.next('call_ended');
+  // Aynı telefona başka hesapla girilirse eski hesap uyandırılmaz; çıkış yapınca da silinir
+  await c.api('set_push_token', { token: 'leyla-jeton:1' });
+  wb.close();
+  await until(async () => (await a.api('state')).contacts.find((x) => x.id === b.id).presence === 'offline');
+  const before = pushes.length;
+  await talk(wa, 'user', b.id);
+  await new Promise((r) => { setTimeout(r, 300); });
+  assert.equal(pushes.length, before);
+  await c.api('logout');
   wa.close();
 });
 

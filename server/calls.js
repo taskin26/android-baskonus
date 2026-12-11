@@ -38,7 +38,7 @@ async function iceServers() {
 }
 
 /** [find] kullanıcı kimliğinden soketi bulur, [send] JSON yollar, [missed] cevapsız aramayı kaydeder. */
-module.exports = ({ find, send, missed }) => {
+module.exports = ({ find, send, missed, wake = () => false }) => {
   const tell = (userId, payload) => {
     const ws = find(userId);
     if (ws) send(ws, payload);
@@ -72,11 +72,12 @@ module.exports = ({ find, send, missed }) => {
       if (callLimit.blocked(me)) return refuse('Çok fazla arama yaptın, biraz bekle');
       callLimit.add(me);
       const peer = find(calleeId);
-      if (!peer || peer.user.status !== 'available') {
+      const asleep = !peer && wake(calleeId);
+      if (!asleep && (!peer || peer.user.status !== 'available')) {
         missed(me, calleeId);
         return refuse(peer ? 'Şu an meşgul, aradığını görecek' : 'Çevrimdışı, aradığını görecek');
       }
-      if (!peer.video) return refuse('Önce uygulamasını güncellemesi gerekiyor');
+      if (peer && !peer.video) return refuse('Önce uygulamasını güncellemesi gerekiyor');
       if (calls.has(calleeId)) return refuse('Başka bir görüşmede');
 
       const call = { id: crypto.randomUUID(), caller: me, callee: calleeId, active: false };
@@ -85,7 +86,7 @@ module.exports = ({ find, send, missed }) => {
       calls.set(calleeId, call);
       send(ws, { type: 'call_ringing', callId: call.id });
       call.invite = { type: 'call_incoming', callId: call.id, id: me, from: displayName(ws.user) };
-      return send(peer, call.invite);
+      return peer ? send(peer, call.invite) : undefined; // Uyandırılan telefon bağlanınca gönderilir
     },
 
     /** Aranan telefon çalmaya başladı. */

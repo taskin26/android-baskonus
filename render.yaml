@@ -17,6 +17,8 @@ services:
         sync: false
       - key: MAIL_SECRET
         sync: false
+      - key: FCM_SERVICE_ACCOUNT # Firebase hizmet hesabı JSON'u; kapalı telefonları uyandırmak için
+        sync: false
       - key: TURN_URL # Görüntülü aramada mobil veri için aktarma servisi (metered.ca)
         sync: false
       - key: ADMIN_PHONE # Şifre yenileme isteklerini yanıtlayacak üyenin numarası
