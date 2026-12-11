@@ -67,5 +67,7 @@ dependencies {
     implementation("io.github.webrtc-sdk:android:144.7559.09")
     implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
     implementation("com.google.firebase:firebase-messaging")
+    // Firebase eski Fragment getiriyor; izin pencereleri için en az 1.3 gerekir
+    implementation("androidx.fragment:fragment-ktx:1.8.6")
     testImplementation("junit:junit:4.13.2")
 }
