@@ -14,6 +14,7 @@ const db = require('./db');
 const { Limiter } = require('./auth');
 const { isEmoji, displayName } = require('./emoji');
 const createCalls = require('./calls');
+const push = require('./push');
 
 const FRAME_BYTES = 164;
 const FRAME_MS = 20;
@@ -43,6 +44,12 @@ const send = (ws, payload) => {
 
 const calls = createCalls({
   find: (userId) => online.get(userId),
+  // Çevrimdışı ama telefonu uyandırılabiliyorsa arama çalmaya devam eder; bağlanınca ona da gider
+  wake: (userId) => {
+    if (!push.canWake(userId)) return false;
+    push.wake([userId], 'call', 0);
+    return true;
+  },
   send,
   missed: (callerId, calleeId) => storeEmoji(callerId, null, '📹', [calleeId])
     .catch((err) => console.warn('Cevapsız arama yazılamadı:', err.message))
@@ -126,6 +133,7 @@ async function startTalk(ws, { kind, id }) {
   }
   ws.talk = talk;
   if (talk.groupId) groupTalks.set(talk.groupId, talk);
+  push.wake(target.recipients.filter((id) => !online.has(id)), 'talk');
   send(ws, { type: 'talk_granted', live: talk.live.size, missed: talk.missed.size });
 }
 
@@ -210,6 +218,10 @@ async function nudge(ws, { id }) {
   const target = await resolveTarget(ws.user, 'user', id);
   if (!target) return notice('Bu kişiyi dürtemezsin');
   const peer = online.get(id);
+  if (!peer && push.canWake(id)) {
+    push.wake([id], 'nudge');
+    return notice('Çevrimdışı; telefonu uyandırılıyor, birazdan tekrar dene');
+  }
   if (!peer) return notice('Çevrimdışı, dürtülemedi');
   if (peer.user.status !== 'available') return notice('Meşgul, dürtülemedi');
   if (peer.quiet) return notice('Sessiz saatinde, dürtülemedi');
@@ -248,6 +260,7 @@ async function sendLocation(ws, message) {
     SELECT m.id, u.id, u.id = ANY($6), u.id = ANY($6) FROM m, users u WHERE u.id = ANY($5) OR u.id = ANY($6)`,
   [ws.user.id, target.groupId || null, location.lat, location.lon, missed, live]);
   if (missed.length) refresh(missed);
+  push.wake(missed.filter((id) => !online.has(id)), 'location');
   return notice('📍 Konumun gönderildi');
 }
 
@@ -286,6 +299,7 @@ async function sendSos(ws, message) {
     if (peer) send(peer, sosPayload(alert));
     else offline.push(id);
   }
+  push.wake(offline, 'sos', 0);
   send(ws, { type: 'sos_sent', count: targets.length });
   // Çevrimdışı olanların Kaçırılan listesinde de görünsün
   if (offline.length) {
@@ -487,6 +501,10 @@ function attach(server, api) {
     }
   }, 15000);
 
+  const waker = setInterval(() => {
+    push.keepAlive((id) => online.has(id)).catch((err) => console.warn('Uyandırma hatası:', err.message));
+  }, 10 * 60 * 1000);
+
   const watchdog = setInterval(() => {
     const now = Date.now();
     for (const ws of online.values()) {
@@ -499,6 +517,7 @@ function attach(server, api) {
   return () => {
     clearInterval(pinger);
     clearInterval(watchdog);
+    clearInterval(waker);
     for (const ws of wss.clients) ws.terminate();
   };
 }

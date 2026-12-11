@@ -45,6 +45,11 @@ class AppSettings(context: Context) {
 
     var headsetTalk by flag("headsetTalk", false)
 
+    /** Sunucuya en son bildirilen Google bildirim jetonu (oturumla birlikte). */
+    var pushTokenSent: String?
+        get() = prefs.getString("pushTokenSent", null)
+        set(value) = prefs.edit { putString("pushTokenSent", value) }
+
     /** Kulaklık düğmesi bu sohbete konuşur. */
     var lastTalk: ConversationKey?
         get() = prefs.getString("lastTalk", null)?.split(':')?.takeIf { it.size == 2 }?.let { (kind, id) ->

@@ -2,6 +2,7 @@ const http = require('node:http');
 const db = require('./db');
 const api = require('./api');
 const realtime = require('./realtime');
+const push = require('./push');
 const { invitePage, resetPage } = require('./pages');
 const latestApk = require('./apk');
 
@@ -92,6 +93,7 @@ const server = http.createServer(async (req, res) => {
 async function main() {
   await db.init();
   await db.cleanup();
+  await push.load();
   setInterval(() => db.cleanup().catch((err) => console.warn('Temizlik hatası:', err.message)),
     6 * 60 * 60 * 1000);
   const detach = realtime.attach(server, api);

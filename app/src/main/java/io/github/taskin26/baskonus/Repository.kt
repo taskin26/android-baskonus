@@ -5,7 +5,11 @@ import android.content.Context
 import android.media.AudioManager
 import android.os.Build
 import android.os.SystemClock
+import android.util.Log
 import androidx.core.content.edit
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import kotlin.math.pow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -19,9 +23,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import org.json.JSONObject
-import java.io.IOException
-import java.util.concurrent.TimeUnit
-import kotlin.math.pow
 
 sealed interface TalkState {
     data object Idle : TalkState
@@ -158,6 +159,33 @@ class Repository(context: Context) {
     private fun onAudioCaptured(frame: ByteArray) {
         if (talking) socket.sendAudio(frame)
     }
+
+    // --- Uyandırma ---
+
+    /** Google bildirim jetonunu sunucuya bir kez bildirir; jeton değişince yeniden. */
+    fun sendPushToken(pushToken: String? = null) {
+        if (!Push.enabled || token.value == null) return
+        scope.launch {
+            val value = pushToken ?: runCatching {
+                kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+                    com.google.firebase.messaging.FirebaseMessaging.getInstance().token
+                        .addOnSuccessListener { cont.resumeWith(Result.success(it)) }
+                        .addOnFailureListener { cont.resumeWith(Result.failure(it)) }
+                }
+            }.onFailure { Log.w("Repository", "Bildirim jetonu alınamadı", it) }.getOrNull() ?: return@launch
+            val sent = "${token.value?.hashCode()}:$value"
+            if (settings.pushTokenSent == sent) return@launch
+            try {
+                api.call("set_push_token", token.value, "token" to value)
+                settings.pushTokenSent = sent
+            } catch (e: IOException) {
+                Log.w("Repository", "Bildirim jetonu gönderilemedi", e)
+            }
+        }
+    }
+
+    /** Sunucu bizi çevrimdışı sanıyor: bağlantı ölmüş olabilir, yenisini aç. */
+    fun reconnectNow() = socket.reconnectNow()
 
     // --- Konum ---
 
@@ -337,6 +365,7 @@ class Repository(context: Context) {
         val current = token.value ?: return
         audio.startPlayback()
         reloadPhoneBook()
+        sendPushToken()
         socket.connect(current)
         checkForUpdate()
     }

@@ -48,10 +48,12 @@ def run():
     adb('shell','appops','set',P,'SYSTEM_ALERT_WINDOW','allow'); adb('shell','dumpsys','deviceidle','whitelist','+'+P)
     tap('Gerek yok') if 'Gerek yok' in texts() else None
     time.sleep(3); shot('ana-ekran-dogumgunu-avatar')
-    shot('ana-ekran-sos')
-    tap('🆘 SOS'); time.sleep(2); allow(); time.sleep(10); shot('sos-ekrani-adres')
-    tap("📞 112 Acil'i ara"); time.sleep(3); shot('arama-ekrani'); adb('shell','input','keyevent','4'); time.sleep(2)
-    peer('sos'); time.sleep(5); shot('gelen-sos-112'); print('BASARILI')
+    adb('shell','settings','put','system','font_scale','2.0'); adb('shell','wm','density','560'); time.sleep(4)
+    adb('shell','am','force-stop',P); adb('shell','am','start','-n',P+'/.MainActivity'); time.sleep(6)
+    allow(); tap('Gerek yok') if 'Gerek yok' in texts() else None
+    shot('buyuk-ana'); tap('Bora'); time.sleep(3); shot('buyuk-konusma')
+    adb('shell','settings','put','system','font_scale','1.3'); adb('shell','wm','density','reset'); time.sleep(4); shot('orta-konusma')
+    print('BASARILI')
 
 def server(): sp.Popen('node index.js >>/tmp/srv.log 2>&1',shell=True,cwd='server',env={**os.environ,'INVITE_CODE':'kod12345','ADMIN_PHONE':'05550000002','PUBLIC_URL':'http://10.0.2.2:8080','APK_BASE_URL':'http://127.0.0.1:9','DATABASE_URL':'postgres://postgres:test@127.0.0.1/postgres'},start_new_session=True)
 server(); time.sleep(3); sp.Popen('node peer.js >/tmp/peer.log 2>&1',shell=True,cwd='server',start_new_session=True); time.sleep(2)

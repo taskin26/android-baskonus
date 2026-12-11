@@ -9,15 +9,17 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
@@ -45,6 +47,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -59,6 +62,7 @@ import io.github.taskin26.baskonus.Snapshot
 import io.github.taskin26.baskonus.TalkState
 import io.github.taskin26.baskonus.Voice
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TalkScreen(
     repository: Repository,
@@ -136,8 +140,14 @@ fun TalkScreen(
             minLines = 2
         )
         // Küçük ekranda düğme küçülür, diğer her şey görünür kalır
-        Box(Modifier.weight(1f).fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+        BoxWithConstraints(
+            Modifier.weight(1f).fillMaxWidth().padding(vertical = 12.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            // Yer ne kadarsa o kadar: hiçbir zaman yazıların üstüne taşmaz
+            val side = minOf(maxWidth, maxHeight, 240.dp)
             PttButton(
+                size = side,
                 talk = talk,
                 enabled = connected,
                 onPress = { onTalk(key) },
@@ -147,7 +157,11 @@ fun TalkScreen(
         VolumeControl(repository)
         Spacer(Modifier.height(8.dp))
         EmojiBar(enabled = connected) { repository.sendEmoji(key, it) }
-        if (!locked) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!locked) FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
             OutlinedButton(onClick = { havingFun = true }) {
                 Text(if (voice == Voice.NORMAL) "🎉 Eğlence" else voice.label)
             }
@@ -158,7 +172,11 @@ fun TalkScreen(
                 OutlinedButton(enabled = connected, onClick = { repository.nudge(key) }) { Text("👉 Dürt") }
             }
         }
-        if (!locked) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!locked) FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
             OutlinedButton(enabled = connected, onClick = {
                 if (Locator.isAllowed(context)) repository.sendLocation(key)
                 else askLocation.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
@@ -238,7 +256,8 @@ private fun VolumeControl(repository: Repository) {
             "Ses %$percent",
             style = MaterialTheme.typography.titleMedium,
             textAlign = TextAlign.Center,
-            modifier = Modifier.width(120.dp)
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 12.dp)
         )
         FilledTonalButton(
             onClick = { repository.changeVolume(up = true) },
@@ -249,7 +268,7 @@ private fun VolumeControl(repository: Repository) {
 }
 
 @Composable
-private fun PttButton(talk: TalkState, enabled: Boolean, onPress: () -> Unit, onRelease: () -> Unit) {
+private fun PttButton(size: Dp, talk: TalkState, enabled: Boolean, onPress: () -> Unit, onRelease: () -> Unit) {
     val press by rememberUpdatedState(onPress)
     val release by rememberUpdatedState(onRelease)
     val view = LocalView.current
@@ -267,8 +286,7 @@ private fun PttButton(talk: TalkState, enabled: Boolean, onPress: () -> Unit, on
     }
     Box(
         Modifier
-            .sizeIn(maxWidth = 240.dp, maxHeight = 240.dp)
-            .aspectRatio(1f)
+            .size(size)
             .clip(CircleShape)
             .background(background)
             .semantics { role = Role.Button }
